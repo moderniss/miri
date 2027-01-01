@@ -42,7 +42,7 @@
   // cap: 지금 실제로 동시에 보내는 편 수. 서버가 느려지면 절반으로 줄이고, 요청이 순조롭게 끝날 때마다 한 편씩 par까지 늘립니다.
   let cap = par, slowAt = 0;
   // picks: 앱에서 고른 편들. 다음 편으로 이어 가지 않고 고른 편만 차례로 번역합니다. lost: 건너뛴 편.
-  let picks = null, drained = false;
+  let picks = null, drained = false, trail = false;
   const pickAfter = url => picks.list[picks.list.indexOf(url) + 1];
   const slower = () => { if (Date.now() - slowAt > 60e3) { slowAt = Date.now(); cap = Math.max(1, cap >> 1); } };
   const running = () => [...jobs.values()].filter(j => !j.end);
@@ -60,6 +60,17 @@
   const tally = (key, model) => { const u = usage(), m = u.sent[mark(key)] ??= {}; m[model] = (m[model] || 0) + 1; save('ah-use', u); const now = Date.now(); recent.set(model + key, [...(recent.get(model + key) || []).filter(t => now - t < 60e3), now]); };
   // 구글이 처리하지 않고 거절했거나 연결되지 않은 요청은 하루 한도에 들지 않으므로 도로 뺍니다.
   const untally = (key, model) => { const u = usage(), m = u.sent[mark(key)]; if (m?.[model] > 0) { m[model]--; save('ah-use', u); } };
+  // 요청을 왜 보냈는지도 셉니다. ep: 편마다 처음, left: 빠진 문단만 다시, again: 실패한 뒤 다시.
+  const tallyWhy = (why, n) => { const u = usage(), h = u.how ??= {}; h[why] = Math.max(0, (h[why] || 0) + n); save('ah-use', u); };
+  const asks = new Map();
+  const paras = body => { try { return [...JSON.parse(body).contents.map(c => c.parts.map(p => p.text || '').join('')).join('\n').matchAll(/<p id="(\w+)">([^]*?)<\/p>/g)]; } catch { return []; } };
+  // 콜로모는 한 문단이라도 빠지면 그 문단만 다시 보내므로, 같은 편에서 문단 수가 줄었으면 그런 요청입니다.
+  const whyOf = (url, n) => {
+    const a = asks.get(url);
+    if (a && n < a.n) return 'left';
+    asks.set(url, { n, ok: false });
+    return a && !a.ok ? 'again' : 'ep';
+  };
   // 오늘 적게 쓴 키부터 씁니다. 횟수가 같으면 목록 순서를 지킵니다.
   const evenly = (keys, model) => { const u = usage(), n = k => u.sent[mark(k)]?.[model] || 0; return [...keys].sort((a, b) => n(a) - n(b)); };
   const rest = (key, model, ms) => resting.set(model + key, Date.now() + ms);
@@ -290,6 +301,7 @@ ${mine.value}
     let why = '모든 키가 오늘 Helium 한도를 다 썼거나 잠시 쉬는 중입니다.';
     // 거절되면 다른 키로 두 번까지만 더 보냅니다.
     for (const key of keys.slice(0, 3)) {
+      tallyWhy('name', 1);
       tally(key, model);
       const r = await rawFetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(key),
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(300e3) });
@@ -299,6 +311,8 @@ ${mine.value}
         if (!out) throw new Error('Helium이 답을 주지 않았습니다. (' + (c?.finishReason || '차단됨') + ')');
         return JSON.parse(out);
       }
+      tallyWhy('name', -1);
+      untally(key, model);
       const broken = refuse(key, model, r.status, t);
       why = r.status === 429 ? '요청 한도를 넘었습니다.' : r.status > 499 ? 'Helium 서버가 붐빕니다. 잠시 뒤 다시 해 주세요.' : '요청이 거절됐습니다. (' + r.status + ')';
       if (!broken && r.status < 500 && r.status !== 429) break;
@@ -413,6 +427,7 @@ ${mine.value}
       return t;
     }));
     let over = 0;
+    const counted = Object.values(u.how || {}).reduce((a, b) => a + b, 0);
     grid.append(...ids.map((id, i) => {
       const n = u.sent[id]?.[now] || 0, full = !!u.full[id + now], c = el('li');
       over += full;
@@ -424,7 +439,8 @@ ${mine.value}
       return c;
     }));
     useList.replaceChildren(...(models.length ? [tabs] : []), grid,
-      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 구글이 받은 요청만 셈'));
+      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 구글이 받은 요청만 셈'),
+      u.how && el('p', '', (counted < models.reduce((t, m) => t + sums[m], 0) ? '업데이트한 뒤: ' : '') + ['번역 ' + (u.how.ep || 0) + '편', u.how.left && '남은 문단 다시 요청 ' + u.how.left + '번', u.how.again && '실패 뒤 다시 요청 ' + u.how.again + '번', u.how.name && '이름 검사 ' + u.how.name + '번'].filter(Boolean).join(' · ')));
   };
   const again = el('button', '', '다시 시도', () => retry());
   const count = el('select', 'ah-count'), label = el('label', '', '미리 번역할 편 수');
@@ -873,6 +889,8 @@ ${mine.value}
   const start = (u, o) => {
     const j = { url: scoutUrl || live, parts: [], wake: [], end: false, fail: false, served: -1, key: '', at: Date.now(), lag: 0 };
     const asked = decodeURIComponent(u.match(/[?&]key=([^&]*)/)?.[1] || ''), model = u.match(/models\/([^:?]+)/)?.[1] || '', tried = new Set();
+    const why = asked && whyOf(j.url, paras(o.body).length);
+    const sent = n => { tallyWhy(why, n); (n > 0 ? tally : untally)(j.key, model); if (n < 0 && why === 'ep') asks.delete(j.url); };
     let c, timer, kill, stall, dead = false, waits = 0;
     // 실제로 재 보니 첫 응답이 205초, 중간 멈춤이 179초 걸리고도 정상으로 끝난 요청이 있어 5분까지 기다립니다.
     const arm = () => {
@@ -891,11 +909,11 @@ ${mine.value}
     const pump = async rd => {
       // 끝난 까닭만 봅니다. 글이 하나도 없이 끝났으면 막힌 것으로 셉니다.
       const dec = new TextDecoder();
-      let tail = '', said = false, why = '';
+      let tail = '', said = false, end = '';
       const peek = v => {
         tail = (tail + dec.decode(v, { stream: true })).slice(-4000);
         said ||= /"text"\s*:\s*"[^"]/.test(tail);
-        why = tail.match(/"(?:finishReason|blockReason)"\s*:\s*"(\w+)"/)?.[1] || why;
+        end = tail.match(/"(?:finishReason|blockReason)"\s*:\s*"(\w+)"/)?.[1] || end;
       };
       try {
         for (;;) {
@@ -908,7 +926,7 @@ ${mine.value}
           j.parts.push(r.value);
           j.wake.splice(0).forEach(f => f());
         }
-        if (asked) { if (/^(?:STOP|MAX_TOKENS)$/.test(why) && said) Object.assign(missOf(j.url), { row: 0, by: {} }); else missed(j.url, model, /RESOURCE|INTERNAL|UNAVAILABLE|DEADLINE/.test(why) ? 'busy' : 'block'); }
+        if (asked) { if (/^(?:STOP|MAX_TOKENS)$/.test(end) && said) { Object.assign(missOf(j.url), { row: 0, by: {} }); if (asks.has(j.url)) asks.get(j.url).ok = true; } else missed(j.url, model, /RESOURCE|INTERNAL|UNAVAILABLE|DEADLINE/.test(end) ? 'busy' : 'block'); }
         finish();
       } catch (e) { finish(e); }
     };
@@ -938,12 +956,12 @@ ${mine.value}
         stall = new Promise((_, no) => { kill = no; });
         stall.catch(() => {});
         arm();
-        if (asked) { tally(key, model); const m = missOf(j.url); if (m.all) m.all++; }
+        if (asked) { sent(1); const m = missOf(j.url); if (m.all) m.all++; }
         try {
           const r = await Promise.race([rawFetch(key === asked ? u : u.replace(/([?&]key=)[^&]*/, (_, p) => p + encodeURIComponent(key)), { ...o, signal: c.signal }), stall]);
           if (r.ok && r.body) { pump(r.body.getReader()); return { status: r.status, headers: r.headers }; }
           const body = await Promise.race([r.text(), stall]);
-          if (asked && (r.status > 499 || r.status === 429)) untally(key, model);
+          if (asked) sent(-1);
           if (r.status > 499) { slower(); if (asked) missed(j.url, model, 'busy', ' (구글 서버 오류 ' + r.status + ')'); }
           const broken = asked && refuse(key, model, r.status, body);
           tried.add(key);
@@ -958,7 +976,7 @@ ${mine.value}
           return { status: r.status, body };
         } catch (e) {
           // 연결이 안 되면 콜로모는 쉬지 않고 모든 키로 다시 보내므로, 과부하와 똑같이 셉니다.
-          if (asked && !dead) { const late = Date.now() - j.at > 290e3; if (!late) untally(key, model); missed(j.url, model, 'busy', late ? ' (구글 응답 없음)' : ' (구글에 연결되지 않음)'); }
+          if (asked && !dead) { const late = Date.now() - j.at > 290e3; if (!late) sent(-1); missed(j.url, model, 'busy', late ? ' (구글 응답 없음)' : ' (구글에 연결되지 않음)'); }
           finish(e);
           throw e;
         }
@@ -980,6 +998,12 @@ ${mine.value}
       const none = [...new Set([...keyList(), key])].every(k => usage().full[mark(k) + model]), kind = none ? 'full' : spent(scoutUrl || live, model);
       if (kind === 'full') drained = true;
       if (kind) { hooked++; return answer(kind); }
+      // 빠진 줄이 ◇◇◇ 같은 기호뿐이면 번역할 것이 없으므로, 구글에 묻지 않고 원문 그대로 채웁니다.
+      const left = paras(o.body), was = asks.get(scoutUrl || live);
+      if (was && left.length && left.length < was.n && left.every(p => !/[\p{L}\p{N}]/u.test(p[2].replace(/<[^>]*>|&#?\w+;/g, '')))) {
+        hooked++;
+        return new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: left.map(p => p[0]).join('\n') + '\n' }] }, finishReason: 'STOP' }] }) + '\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+      }
     }
     // 받는 도중에 노트를 고쳐도 이미 보낸 요청은 그대로 씁니다. 다시 번역을 누르면 새 노트로 보냅니다.
     if (!j || j.served === run) { j = start(u, { ...o, body: withNote(o.body, scoutUrl || live) }); jobs.set(id, j); }
@@ -1135,10 +1159,38 @@ ${mine.value}
   window.__ahead = {
     open: () => { panel.hidden = false; fillPar(); render(); },
     // 안드로이드 앱이 페이지를 새로 열지 않고 번역을 시작합니다. 0편이면 미리 번역 없이 열기만 합니다.
-    go: (url, many, side) => {
+    go: (url, many, side, follow) => {
       reset(many > 0, side);
+      trail = on && !!follow;
       if (on) setDepth(many);
       go(url);
+    },
+    // 앱에서 읽는 사람이 다른 편으로 옮기면, 받던 번역은 그대로 두고 미리 번역할 범위만 따라 옮깁니다.
+    // here: 이미 그 편, moved: 옮김, wait: 그 편을 받는 중이라 조금 뒤에 다시, go: 그 편에서 새로 시작해야 함
+    trail: () => trail,
+    failed: () => err ? live : '',
+    follow: (url, many) => {
+      if (!on || !trail) return 'go';
+      if (many !== depth) setDepth(many);
+      if (at >= 0 ? snaps[at].url === url : live === url) return 'here';
+      const i = snaps.findIndex(s => s.url === url);
+      if (i >= 0 && (at >= 0 || i < snaps.length)) { show(i, 0); push(null, '', '/' + url); return 'moved'; }
+      if (url !== live) return ahead.includes(url) && !err && busy() ? 'wait' : 'go';
+      if (oldOut || scouting) { want = true; render(); } else reveal();
+      return 'moved';
+    },
+    // 받는 중인 편의 번역된 문단을 [문단 번호, 글]로 돌려줍니다. 끝나기 전에 읽을 수 있게 하는 것입니다.
+    peek: url => {
+      const got = new Map();
+      for (const j of jobs.values()) {
+        if (j.url !== url) continue;
+        const dec = new TextDecoder();
+        let raw = '', text = '';
+        for (const p of j.parts) raw += dec.decode(p, { stream: true });
+        for (const l of raw.split('\n')) if (l.startsWith('data:')) try { for (const p of JSON.parse(l.slice(5)).candidates?.[0]?.content?.parts || []) if (!p.thought) text += p.text || ''; } catch {}
+        for (const m of text.matchAll(/<p id="([A-Za-z]+)">([^]*?)<\/p>/g)) got.set([...m[1]].reduce((n, c) => (n + 1) * 52 + c.charCodeAt() - (c < 'a' ? 65 : 71), -1), m[2]);
+      }
+      return [...got].sort((a, b) => a[0] - b[0]);
     },
     // 고른 편만 번역합니다. redo는 그중 이미 번역되어 있어 새로 번역할 편입니다.
     list: (urls, redo, side) => {
@@ -1165,7 +1217,7 @@ ${mine.value}
     stale.clear();
     misses.clear();
     picks = null;
-    drained = false;
+    drained = trail = false;
     redoing = odd = triedUrl = scoutUrl = '';
     tries = errAt = scoutAt = 0;
     on = run;
