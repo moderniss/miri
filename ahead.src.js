@@ -41,6 +41,9 @@
   let par = Math.max(1, +localStorage.getItem('ah-par') || 1);
   // cap: 지금 실제로 동시에 보내는 편 수. 서버가 느려지면 절반으로 줄이고, 요청이 순조롭게 끝날 때마다 한 편씩 par까지 늘립니다.
   let cap = par, slowAt = 0;
+  // picks: 앱에서 고른 편들. 다음 편으로 이어 가지 않고 고른 편만 차례로 번역합니다. lost: 건너뛴 편.
+  let picks = null, drained = false;
+  const pickAfter = url => picks.list[picks.list.indexOf(url) + 1];
   const slower = () => { if (Date.now() - slowAt > 60e3) { slowAt = Date.now(); cap = Math.max(1, cap >> 1); } };
   const running = () => [...jobs.values()].filter(j => !j.end);
   const keyList = () => {
@@ -55,6 +58,8 @@
   const mark = key => { let h = 5381; for (const c of key) h = (h * 33 ^ c.charCodeAt()) >>> 0; return h.toString(36); };
   const usage = () => { const u = load('ah-use'); return u.day === today() ? u : { day: today(), sent: {}, full: {} }; };
   const tally = (key, model) => { const u = usage(), m = u.sent[mark(key)] ??= {}; m[model] = (m[model] || 0) + 1; save('ah-use', u); const now = Date.now(); recent.set(model + key, [...(recent.get(model + key) || []).filter(t => now - t < 60e3), now]); };
+  // 구글이 처리하지 않고 거절했거나 연결되지 않은 요청은 하루 한도에 들지 않으므로 도로 뺍니다.
+  const untally = (key, model) => { const u = usage(), m = u.sent[mark(key)]; if (m?.[model] > 0) { m[model]--; save('ah-use', u); } };
   // 오늘 적게 쓴 키부터 씁니다. 횟수가 같으면 목록 순서를 지킵니다.
   const evenly = (keys, model) => { const u = usage(), n = k => u.sent[mark(k)]?.[model] || 0; return [...keys].sort((a, b) => n(a) - n(b)); };
   const rest = (key, model, ms) => resting.set(model + key, Date.now() + ms);
@@ -85,7 +90,7 @@
   // 검열에 걸리면 콜로모가 글을 잘게 나눠 보내며 통과하기도 하므로, 번역된 것이 있으면 다시 세되 한 편에 CUT번까지만 보냅니다.
   const misses = new Map(), LIMIT = 10, CUT = 20, EACH = { block: 5, busy: 4 };
   const missOf = url => { if (!misses.has(url)) misses.set(url, { row: 0, by: {}, all: 0 }); return misses.get(url); };
-  const missed = (url, model, kind) => { const m = missOf(url); m.row++; if (kind === 'block') m.all ||= 1; m.by[model + ' ' + kind] = (m.by[model + ' ' + kind] || 0) + 1; };
+  const missed = (url, model, kind, why = '') => { const m = missOf(url); m.why = why; m.row++; if (kind === 'block') m.all ||= 1; m.by[model + ' ' + kind] = (m.by[model + ' ' + kind] || 0) + 1; };
   const spent = (url, model) => {
     const m = missOf(url), kinds = Object.keys(EACH), kind = kinds.find(k => m.by[model + ' ' + k] >= EACH[k]);
     return kind || m.all >= CUT && 'block' || m.row >= LIMIT && (Object.keys(m.by).some(k => k.endsWith(' block')) ? 'block' : 'busy') || '';
@@ -419,7 +424,7 @@ ${mine.value}
       return c;
     }));
     useList.replaceChildren(...(models.length ? [tabs] : []), grid,
-      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 이 기능이 보낸 것만'));
+      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 구글이 받은 요청만 셈'));
   };
   const again = el('button', '', '다시 시도', () => retry());
   const count = el('select', 'ah-count'), label = el('label', '', '미리 번역할 편 수');
@@ -486,11 +491,17 @@ ${mine.value}
   document.body.append(view, ui);
 
   const ready = () => !(oldOut || scouting || busy() || err || stale.has(live)) && finished();
-  const failText = () => '번역 실패' + (censored() ? ': 구글 검열에 막힘' : tries < 3 || triedUrl !== live ? ' · 곧 재시도' : '');
+  const failText = () => '번역 실패' + (censored() ? ': 구글 검열에 막힘' : (misses.get(live)?.why || '') + (tries < 3 || triedUrl !== live ? ' · 곧 재시도' : ''));
   const status = () => {
     if (!on) return '미리 번역 꺼짐';
     if (odd) return '⚠ 사이트 변경 확인';
     const slow = busy() && Date.now() - stallAt < 8e3, held = running().length > 0 && running().every(j => j.hold);
+    if (picks && !stopped) {
+      if (picks.over && (picks.done || !err)) return picks.done + '편 준비됨';
+      const p = $('#loading-progress-message').textContent.match(/^\d+/), many = running().length;
+      const doing = err ? failText() : slow ? '응답 없어 키 변경' : held ? '한도 풀리길 대기' : many > 1 ? many + '편 번역 중' : busy() ? (p ? p[0] + '%' : '이번 편 번역 중') : '불러오는 중';
+      return picks.done ? picks.done + '편 준비됨 · ' + doing : doing;
+    }
     if (at >= 0) {
       const done = snaps.length - 1 - at + (ready() ? 1 : 0);
       const p = $('#loading-progress-message').textContent.match(/^\d+/);
@@ -614,6 +625,7 @@ ${mine.value}
   };
   // 읽는 화면과 주소는 그대로 두고 콜로모만 다른 편으로 보냅니다.
   const jump = url => {
+    if (at < 0) { repl(null, '', '/' + url); fire(); return; }
     const typed = slot.value;
     repl(null, '', '/' + url);
     fire();
@@ -632,7 +644,7 @@ ${mine.value}
     if (at >= 0) slot.value = typed;
   };
   const room = () => on && par > 1 && !want && running().length < cap && ahead.length < par * 3 &&
-    (depth > 100 || snaps.length - at + ahead.length < depth) && ![...jobs.values()].some(j => j.fail);
+    (picks ? !picks.over && pickAfter(ahead[ahead.length - 1] || live) : depth > 100 || snaps.length - at + ahead.length < depth) && ![...jobs.values()].some(j => j.fail);
   // 다음 편들을 차례로 열어 번역 요청만 보내 두고, 받던 편으로 돌아옵니다.
   const scout = async () => {
     const t = scouting = {};
@@ -643,7 +655,7 @@ ${mine.value}
       }
       return false;
     };
-    const after = async url => (await db('episode', 'readonly', s => s.get(url)).catch(() => 0))?.next;
+    const after = async url => picks ? pickAfter(url) : (await db('episode', 'readonly', s => s.get(url)).catch(() => 0))?.next;
     let url = await after(ahead[ahead.length - 1] || live), moved = false;
     if (scouting !== t) return;
     while (url && room() && (moved || liveJob && !liveJob.end)) {
@@ -673,6 +685,15 @@ ${mine.value}
     } else scoutAt = Date.now() + 2e3;
     scouting = null;
     render();
+  };
+  // 고른 편 중 다음 편으로 갑니다. 미리 요청을 보내 둔 편은 그대로 이어받습니다.
+  const nextPick = () => {
+    const url = pickAfter(live), rest = ahead[0] === url ? ahead.slice(1) : [];
+    drop(live);
+    if (!url) { picks.over = true; render(); return; }
+    picks.out = out();
+    go(url);
+    ahead = rest;
   };
   const goNext = () => {
     panel.hidden = true;
@@ -712,6 +733,7 @@ ${mine.value}
     panel.hidden = true;
     if (on && at >= 0) go(snaps[at].url);
     on = !on;
+    picks = null;
     if (!on) drop();
     if (on) noNext = '';
     guard();
@@ -768,6 +790,7 @@ ${mine.value}
       return;
     }
     navs++;
+    picks = null;
     leave();
     live = String(u).slice(1);
     return push(s, t, u);
@@ -776,6 +799,7 @@ ${mine.value}
   addEventListener('popstate', e => {
     if (selfNav) return;
     navs++;
+    picks = null;
     // 콜로모의 처리가 먼저 실행되므로, 번역 중이었는지는 직전 확인값으로 판단합니다.
     const u = cur(), cutOff = wasBusy;
     hide();
@@ -919,7 +943,8 @@ ${mine.value}
           const r = await Promise.race([rawFetch(key === asked ? u : u.replace(/([?&]key=)[^&]*/, (_, p) => p + encodeURIComponent(key)), { ...o, signal: c.signal }), stall]);
           if (r.ok && r.body) { pump(r.body.getReader()); return { status: r.status, headers: r.headers }; }
           const body = await Promise.race([r.text(), stall]);
-          if (r.status > 499) { slower(); if (asked) missed(j.url, model, 'busy'); }
+          if (asked && (r.status > 499 || r.status === 429)) untally(key, model);
+          if (r.status > 499) { slower(); if (asked) missed(j.url, model, 'busy', ' (구글 서버 오류 ' + r.status + ')'); }
           const broken = asked && refuse(key, model, r.status, body);
           tried.add(key);
           // 잘못됐거나 정지된 키는 콜로모가 번역 전체를 멈추므로, 알리지 않고 남은 키로 계속합니다.
@@ -931,7 +956,12 @@ ${mine.value}
           if (waits < 3 && cooling.get(model + key) > Date.now()) continue;
           finish(new Error(r.status));
           return { status: r.status, body };
-        } catch (e) { finish(e); throw e; }
+        } catch (e) {
+          // 연결이 안 되면 콜로모는 쉬지 않고 모든 키로 다시 보내므로, 과부하와 똑같이 셉니다.
+          if (asked && !dead) { const late = Date.now() - j.at > 290e3; if (!late) untally(key, model); missed(j.url, model, 'busy', late ? ' (구글 응답 없음)' : ' (구글에 연결되지 않음)'); }
+          finish(e);
+          throw e;
+        }
       }
     })();
     j.head.catch(() => {});
@@ -948,6 +978,7 @@ ${mine.value}
     if (key && (!j || j.served === run)) {
       // 모든 키가 오늘 한도를 다 썼으면 물어볼 것도 없습니다.
       const none = [...new Set([...keyList(), key])].every(k => usage().full[mark(k) + model]), kind = none ? 'full' : spent(scoutUrl || live, model);
+      if (kind === 'full') drained = true;
       if (kind) { hooked++; return answer(kind); }
     }
     // 받는 도중에 노트를 고쳐도 이미 보낸 요청은 그대로 씁니다. 다시 번역을 누르면 새 노트로 보냅니다.
@@ -1047,6 +1078,13 @@ ${mine.value}
       if (triedUrl !== live) { triedUrl = live; tries = 0; }
       errAt ||= Date.now();
       if (!censored() && tries < 3 && Date.now() - errAt > [10e3, 30e3, 90e3][tries]) { tries++; errAt = 0; retry(); render(); return; }
+      // 고른 편 중 하나만 안 되면 건너뜁니다. 구글이 응답하지 않거나 한도가 끝났으면 나머지도 안 되므로 멈춥니다.
+      if (picks && !picks.over && (censored() || tries > 2 && !drained && !misses.get(live)?.row && picks.bad < 1)) {
+        if (!censored()) picks.bad++;
+        picks.lost.push(live);
+        nextPick();
+        return;
+      }
     }
     if (redoing && !b && !err && redoing === live) redoing = '';
     if (want && !oldOut) reveal();
@@ -1066,12 +1104,18 @@ ${mine.value}
       render();
       return;
     }
-    if (on && (at < 0 || depth > 100 || snaps.length - at < depth) && !oldOut && !b && !expecting && !err && !noNext && !stopped && !purging && /^https?:/.test(live) && finished() && !editing()) {
+    if (picks && !picks.over && on && !b && !oldOut && !err && !stopped && !purging && out() !== picks.out && finished()) {
+      picks.done++;
+      picks.bad = 0;
+      nextPick();
+      return;
+    }
+    if (on && !picks && (at < 0 || depth > 100 || snaps.length - at < depth) && !oldOut && !b && !expecting && !err && !noNext && !stopped && !purging && /^https?:/.test(live) && finished() && !editing()) {
       expecting = true;
       askedAt = Date.now();
       nextBtn.click();
     }
-    if (at >= 0 && b && !oldOut && !expecting && !err && !purging && Date.now() > scoutAt && liveJob && !liveJob.end && !editing() && room()) scout();
+    if ((at >= 0 || picks) && b && !oldOut && !expecting && !err && !purging && Date.now() > scoutAt && liveJob && !liveJob.end && !editing() && room()) scout();
     wake(on && (b || running().length > 0));
     render();
   };
@@ -1092,16 +1136,41 @@ ${mine.value}
     open: () => { panel.hidden = false; fillPar(); render(); },
     // 안드로이드 앱이 페이지를 새로 열지 않고 번역을 시작합니다. 0편이면 미리 번역 없이 열기만 합니다.
     go: (url, many, side) => {
-      drop();
-      stale.clear();
-      misses.clear();
-      redoing = odd = triedUrl = '';
-      tries = errAt = scoutAt = 0;
-      on = many > 0;
-      guard();
-      if (on) { fillPar(); par = cap = Math.min(Math.max(1, side || 1), Math.max(1, keyList().length)); setDepth(many); }
+      reset(many > 0, side);
+      if (on) setDepth(many);
       go(url);
+    },
+    // 고른 편만 번역합니다. redo는 그중 이미 번역되어 있어 새로 번역할 편입니다.
+    list: (urls, redo, side) => {
+      reset(true, side);
+      picks = { list: [...new Set(urls)], done: 0, lost: [], bad: 0, out: out() };
+      redo.forEach(u => stale.add(u));
+      go(picks.list[0]);
+    },
+    picks: () => picks && { total: picks.list.length, done: picks.done, lost: picks.lost, run: picks.over || err ? [] : [...new Set([live, ...running().map(j => j.url)])], todo: picks.over ? [] : picks.list.slice(picks.list.indexOf(live)) },
+    // 받던 번역을 버리고 멈춥니다. navs를 먼저 올려야 덜 된 번역이 완성본으로 저장되지 않습니다.
+    stop: () => {
+      navs++;
+      if (busy()) btn.click();
+      reset(false);
+      ahead = [];
+      scouting = liveJob = null;
+      scoutUrl = '';
+      stopped = true;
+      render();
     }
+  };
+  const reset = (run, side) => {
+    drop();
+    stale.clear();
+    misses.clear();
+    picks = null;
+    drained = false;
+    redoing = odd = triedUrl = scoutUrl = '';
+    tries = errAt = scoutAt = 0;
+    on = run;
+    guard();
+    if (on) { fillPar(); par = cap = Math.min(Math.max(1, side || 1), Math.max(1, keyList().length)); }
   };
   render();
 })();
