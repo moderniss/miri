@@ -58,12 +58,21 @@
   // 하루 한도는 미국 태평양 시간 자정에 초기화됩니다. 키는 저장하지 않고, 구별용 짧은 값만 남깁니다.
   const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
   const mark = key => { let h = 5381; for (const c of key) h = (h * 33 ^ c.charCodeAt()) >>> 0; return h.toString(36); };
-  const usage = () => { const u = load('ah-use'); return u.day === today() ? u : { day: today(), sent: {}, full: {} }; };
+  const usage = () => { const u = load('ah-use'); return u.day === today() ? u : { day: today(), sent: {}, full: {}, track: 1 }; };
   const tally = (key, model) => { const u = usage(), m = u.sent[mark(key)] ??= {}; m[model] = (m[model] || 0) + 1; save('ah-use', u); const now = Date.now(); recent.set(model + key, [...(recent.get(model + key) || []).filter(t => now - t < 60e3), now]); };
   // 구글이 처리하지 않고 거절했거나 연결되지 않은 요청은 하루 한도에 들지 않으므로 도로 뺍니다.
   const untally = (key, model) => { const u = usage(), m = u.sent[mark(key)]; if (m?.[model] > 0) { m[model]--; save('ah-use', u); } };
   // 요청을 왜 보냈는지도 셉니다. ep: 편마다 처음, left: 빠진 문단만 다시, again: 실패한 뒤 다시.
   const tallyWhy = (why, n) => { const u = usage(), h = u.how ??= {}; h[why] = Math.max(0, (h[why] || 0) + n); save('ah-use', u); };
+  // 한도만 쓰고 번역이 남지 않은 요청. block: 검열에 막힘, stop: 받다가 멈추거나 옮겨서 버림, cut: 중간에 끊기거나 번역이 한 줄도 없음. no: 구글이 받지 않아 한도에 안 드는 요청.
+  const tallyLost = (why, n = 1) => { if (!n) return; const u = usage(), l = u.lost ??= {}; l[why] = (l[why] || 0) + n; save('ah-use', u); };
+  // 콜로모에 건넸지만 아직 저장되지 않은 답의 수. 그 편이 끝내 저장되지 않으면 모두 낭비입니다.
+  const unsaved = new Map(), wasted = (url, why) => { tallyLost(why, unsaved.get(url) || 0); unsaved.delete(url); };
+  const LOST = { block: '검열에 막힘', stop: '받다가 버림', cut: '끊기거나 빈 답' };
+  const spentToday = () => {
+    const u = usage(), total = keyList().map(mark).reduce((t, id) => t + Object.values(u.sent[id] || {}).reduce((a, b) => a + b, 0), 0), l = u.lost || {}, lost = Math.min(total, (l.block || 0) + (l.stop || 0) + (l.cut || 0));
+    return { total, good: total - lost, lost, no: l.no || 0, why: Object.keys(LOST).filter(k => l[k]).map(k => LOST[k] + ' ' + l[k] + '번').join(' · '), late: !u.track && total > 0 };
+  };
   const asks = new Map();
   const paras = body => { try { return [...JSON.parse(body).contents.map(c => c.parts.map(p => p.text || '').join('')).join('\n').matchAll(/<p id="(\w+)">([^]*?)<\/p>/g)]; } catch { return []; } };
   // 콜로모는 한 문단이라도 빠지면 그 문단만 다시 보내므로, 같은 편에서 문단 수가 줄었으면 그런 요청입니다.
@@ -177,6 +186,7 @@
 #ah-use nav{display:flex;flex-wrap:wrap;gap:.25rem}
 #ah-use nav button{min-height:32px;padding:0 .6rem;font-size:12px;background:transparent;color:inherit;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:16px}
 #ah-use nav button[aria-pressed=true]{background:#add8a8;color:#10240f}
+#ah-use .ah-split{display:flex;gap:1rem;padding:0}
 #ah-use ol{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:0;padding:0;list-style:none}
 #ah-use li{--c:#4f9a49;position:relative;height:36px;margin:0;border-radius:5px;text-align:center;font-size:14px;line-height:1;background:linear-gradient(to top,color-mix(in srgb,var(--c) 45%,transparent) var(--n),color-mix(in srgb,currentColor 9%,transparent) var(--n))}
 #ah-use li small{position:absolute;top:3px;left:4px;font-size:9px;line-height:1;opacity:.7}
@@ -320,10 +330,11 @@ ${mine.value}
       const t = await r.text();
       if (r.ok) {
         const c = JSON.parse(t).candidates?.[0], out = (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-        if (!out) throw new Error(called + ' 모델이 답을 주지 않았습니다. (' + (c?.finishReason || '차단됨') + ')');
+        if (!out) { tallyLost('block'); throw new Error(called + ' 모델이 답을 주지 않았습니다. (' + (c?.finishReason || '차단됨') + ')'); }
         return JSON.parse(out);
       }
       tallyWhy('name', -1);
+      tallyLost('no');
       untally(key, model);
       const broken = refuse(key, model, r.status, t);
       why = r.status === 429 ? '요청 한도를 넘었습니다.' : r.status > 499 ? called + ' 서버가 붐빕니다. 잠시 뒤 다시 해 주세요.' : '요청이 거절됐습니다. (' + r.status + ')';
@@ -450,8 +461,11 @@ ${mine.value}
       c.append(el('small', '', i + 1 + ''), el('b', '', n + ''));
       return c;
     }));
-    useList.replaceChildren(...(models.length ? [tabs] : []), grid,
-      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 구글이 받은 요청만 셈'),
+    const day = spentToday(), split = el('div');
+    split.className = 'ah-split';
+    split.append(...[['성공', day.good], ['낭비', day.lost], ['거절', day.no]].map(([t, n]) => { const s = el('span', '', t + ' '); s.append(el('b', '', n + '')); return s; }));
+    useList.replaceChildren(split, ...(day.why ? [el('small', '', '낭비: ' + day.why + (day.late ? ' (업데이트한 뒤부터)' : ''))] : []), ...(models.length ? [tabs] : []), grid,
+      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 거절된 요청은 한도에 안 듦'),
       u.how && el('p', '', (counted < models.reduce((t, m) => t + sums[m], 0) ? '업데이트한 뒤: ' : '') + ['번역 ' + (u.how.ep || 0) + '편', u.how.left && '남은 문단 다시 요청 ' + u.how.left + '번', u.how.again && '실패 뒤 다시 요청 ' + u.how.again + '번', u.how.name && '이름 검사 ' + u.how.name + '번'].filter(Boolean).join(' · ')));
   };
   const again = el('button', '', '다시 시도', () => retry());
@@ -515,7 +529,7 @@ ${mine.value}
   packBtn.className = 'ah-plain';
   // 지금 받는 편은 마저 끝내고 더 이어 가지 않게 합니다.
   const endBtn = el('button', '', '', () => { closing = closing ? '' : 'on'; render(); });
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, packBtn, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 01:20'));
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, packBtn, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 01:40'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
@@ -900,7 +914,9 @@ ${mine.value}
   };
   IDBObjectStore.prototype.put = function (v, k) {
     if (this.name === 'original') note(k, v);
-    return this.name === 'translation' && (cutting || torn(v, k)) ? this.get(k) : rawPut.call(this, v, k);
+    const no = this.name === 'translation' && (cutting || torn(v, k));
+    if (this.name === 'translation' && !no) unsaved.delete(k);
+    return no ? this.get(k) : rawPut.call(this, v, k);
   };
   const rawFetch = window.fetch;
   const start = (u, o) => {
@@ -908,7 +924,7 @@ ${mine.value}
     const asked = decodeURIComponent(u.match(/[?&]key=([^&]*)/)?.[1] || ''), model = u.match(/models\/([^:?]+)/)?.[1] || '', tried = new Set();
     j.n = paras(o.body).length;
     const why = asked && whyOf(j.url, j.n);
-    const sent = n => { tallyWhy(why, n); (n > 0 ? tally : untally)(j.key, model); if (n < 0 && why === 'ep') asks.delete(j.url); };
+    const sent = n => { tallyWhy(why, n); (n > 0 ? tally : untally)(j.key, model); j.out = n > 0; if (n < 0) tallyLost('no'); if (n < 0 && why === 'ep') asks.delete(j.url); };
     let c, timer, kill, stall, dead = false, waits = 0;
     // 실제로 재 보니 첫 응답이 205초, 중간 멈춤이 179초 걸리고도 정상으로 끝난 요청이 있어 5분까지 기다립니다.
     const arm = () => {
@@ -916,7 +932,8 @@ ${mine.value}
       timer = setTimeout(() => { stallAt = Date.now(); if (asked) rest(j.key, model, 180e3); kill(new TypeError('Failed to fetch')); c.abort(); }, 300e3);
     };
     const finish = e => { clearTimeout(timer); j.end = true; j.error = e; j.fail = !!e; if (!e && j.lag < 20e3) cap = Math.min(par, cap + 1); j.wake.splice(0).forEach(f => f()); };
-    j.cut = () => { dead = true; c?.abort(); };
+    // 받는 중이거나 다 받고도 쓰지 않은 요청을 버리면 낭비로 셉니다.
+    j.cut = () => { if (j.out && !dead && (!j.end || !j.fail && j.served === -1)) tallyLost('stop'); dead = true; c?.abort(); };
     // 콜로모는 늘 목록의 앞 키부터 고르므로, 다른 편이 쓰지 않는 키 중 오늘 가장 적게 쓴 것으로 바꿉니다.
     // 쓸 수 있는 키가 없으면 콜로모가 고른 키를 그대로 씁니다.
     const choose = () => {
@@ -944,9 +961,9 @@ ${mine.value}
           j.parts.push(r.value);
           j.wake.splice(0).forEach(f => f());
         }
-        if (asked) { if (/^(?:STOP|MAX_TOKENS)$/.test(end) && said) { Object.assign(missOf(j.url), { row: 0, by: {} }); if (asks.has(j.url)) asks.get(j.url).ok = true; } else missed(j.url, model, /RESOURCE|INTERNAL|UNAVAILABLE|DEADLINE/.test(end) ? 'busy' : 'block'); }
+        if (asked) { if (/^(?:STOP|MAX_TOKENS)$/.test(end) && said) { Object.assign(missOf(j.url), { row: 0, by: {} }); if (asks.has(j.url)) asks.get(j.url).ok = true; percent(j); if (j.n && !j.got) { tallyLost('cut'); j.out = false; } } else { const busy = /RESOURCE|INTERNAL|UNAVAILABLE|DEADLINE/.test(end); tallyLost(busy ? 'cut' : 'block'); j.out = false; missed(j.url, model, busy ? 'busy' : 'block'); } }
         finish();
-      } catch (e) { finish(e); }
+      } catch (e) { if (asked && !dead) { tallyLost('cut'); j.out = false; } finish(e); }
     };
     // 쓸 수 있는 키가 하나도 없고 분당 한도에 걸린 키가 있으면, 가장 먼저 풀리는 때까지 보내지 않고 기다립니다.
     const settle = async () => {
@@ -994,7 +1011,7 @@ ${mine.value}
           return { status: r.status, body };
         } catch (e) {
           // 연결이 안 되면 콜로모는 쉬지 않고 모든 키로 다시 보내므로, 과부하와 똑같이 셉니다.
-          if (asked && !dead) { const late = Date.now() - j.at > 290e3; if (!late) sent(-1); missed(j.url, model, 'busy', late ? ' (구글 응답 없음)' : ' (구글에 연결되지 않음)'); }
+          if (asked && !dead) { const late = Date.now() - j.at > 290e3; if (!late) sent(-1); else { tallyLost('cut'); j.out = false; } missed(j.url, model, 'busy', late ? ' (구글 응답 없음)' : ' (구글에 연결되지 않음)'); }
           finish(e);
           throw e;
         }
@@ -1050,6 +1067,7 @@ ${mine.value}
           while (i >= j.parts.length && !j.end) await hold(new Promise(f => j.wake.push(f)));
           await hold();
           if (i < j.parts.length) { q.enqueue(j.parts[i++]); return; }
+          if (j.served === -1 && j.out && !j.fail) unsaved.set(j.url, (unsaved.get(j.url) || 0) + 1);
           j.served = run;
           j.fail = false;
           if (j.error) q.error(j.error); else q.close();
@@ -1119,6 +1137,7 @@ ${mine.value}
     else if (on && !b && !stopped && !oldOut) {
       if (triedUrl !== live) { triedUrl = live; tries = 0; }
       errAt ||= Date.now();
+      if (censored() || tries > 2) wasted(live, censored() ? 'block' : 'cut');
       if (!censored() && tries < 3 && Date.now() - errAt > [10e3, 30e3, 90e3][tries]) { tries++; errAt = 0; retry(); render(); return; }
       // 고른 편 중 하나만 안 되면 건너뜁니다. 구글이 응답하지 않거나 한도가 끝났으면 나머지도 안 되므로 멈춥니다.
       if (picks && !picks.over && (censored() || tries > 2 && !drained && !misses.get(live)?.row && picks.bad < 1)) {
@@ -1232,6 +1251,7 @@ ${mine.value}
     picks: () => picks && { total: picks.list.length, done: picks.done, lost: picks.lost, run: picks.over || err ? [] : [...new Set([live, ...running().map(j => j.url)])], todo: picks.over ? [] : picks.list.slice(picks.list.indexOf(live)) },
     // 새 편은 더 시작하지 않고, 이미 요청을 보낸 편까지만 끝내고 멈춥니다. false를 주면 취소하고 계속합니다.
     finish: yes => { if (!on) return; if (yes === false) closing = ''; else if (closing !== 'done') closing = 'on'; render(); },
+    spent: spentToday,
     // 지금 받는 편들과 진행률, 고른 수만큼 동시에 받지 못하는 까닭을 알려 줍니다.
     side: () => {
       const urls = [...new Set([live, ...ahead, ...running().map(j => j.url)])].filter(u => /^https?:/.test(u)), list = [];
@@ -1247,6 +1267,7 @@ ${mine.value}
     },
     // 받던 번역을 버리고 멈춥니다. navs를 먼저 올려야 덜 된 번역이 완성본으로 저장되지 않습니다.
     stop: () => {
+      if (busy()) wasted(live, 'stop');
       navs++;
       if (busy()) btn.click();
       reset(false);
