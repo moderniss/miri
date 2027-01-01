@@ -133,7 +133,7 @@
   };
   const noteOf = url => load('ah-notes')[workOf(url)] || '';
   // 콜로모의 번역 노트와 같은 자리(지시문의 맨 끝)에 작품 노트를 이어 붙입니다.
-  // 노트에는 豚頭帝《オークロード》=돈두제《오크 로드》처럼 적고, 보낼 때 본문과 같은 루비 태그로 바꿉니다.
+  // 노트에는 聖剣《エクスカリバー》=성검《엑스칼리버》처럼 적고, 보낼 때 본문과 같은 루비 태그로 바꿉니다.
   const toRuby = t => t.replace(/([^《》=]+)《([^《》]+)》/g, '<ruby>$1<rt>$2</rt></ruby>');
   const withNote = (body, url) => {
     const n = noteOf(url).trim().split('\n').map(l => /^[^《》=]+《[^《》]+》=/.test(l) ? toRuby(l) : l).join('\n');
@@ -232,10 +232,10 @@
   namer.value = localStorage.getItem('ah-namemodel') || '';
   namer.addEventListener('change', () => localStorage.setItem('ah-namemodel', namer.value));
   namerBox.append(namer);
-  let noteKey = null, checking = false;
+  let noteKey = null, checking = '';  // checking: 지금 이름을 검사하는 작품
   noteBox.className = options.querySelector('details')?.className || '';
   mine.ariaLabel = '이 작품의 번역 노트';
-  mine.placeholder = '이 작품에만 쓰는 노트. 위의 번역 노트에 더해집니다.\n예시:\nリムル=리무루\n豚頭帝《オークロード》=돈두제《오크 로드》';
+  mine.placeholder = '이 작품에만 쓰는 노트. 위의 번역 노트에 더해집니다.\n예시:\n田中=다나카\n聖剣《エクスカリバー》=성검《엑스칼리버》';
   say.setAttribute('role', 'status');
   noteBox.append(el('summary', '', '이 작품 노트 · 이름 검사'), mine, namerBox, checkBtn, say, found, allBtn, putBtn);
   const saveNote = () => {
@@ -245,16 +245,46 @@
   };
   mine.addEventListener('input', () => { saveNote(); text(say, '저장했습니다. 다음에 보내는 번역부터 적용됩니다.'); });
   (slot.closest('.container > *') || btn).before(noteBox);
+  // 이름 검사의 상태와 결과는 작품마다 저장해, 다른 작품을 보거나 앱을 닫았다 와도 남게 합니다.
+  const named = work => {
+    const r = load('ah-named')[work];
+    return r?.busy && checking !== work ? { say: '이름 검사가 중간에 끊겼습니다. 이미 보낸 요청은 돌아오지 않습니다.', list: [], busy: false } : r || null;
+  };
+  const setNamed = (work, r) => {
+    const a = load('ah-named');
+    delete a[work];
+    if (r) a[work] = r;
+    for (const k of Object.keys(a).slice(0, -20)) delete a[k];
+    save('ah-named', a);
+    if (noteKey === work) drawNamed();
+  };
+  const drawNamed = () => {
+    const r = named(noteKey);
+    found.replaceChildren(...(r?.list || []).map((x, i) => {
+      const d = el('div', 'ah-name'), c = el('input'), v = el('input'), src = el('label', '', x.source);
+      d.className = 'ah-name';
+      c.type = 'checkbox';
+      c.checked = x.pick;
+      c.id = src.htmlFor = 'ah-n' + i;
+      v.type = 'text';
+      v.value = x.best;
+      v.ariaLabel = x.source + '의 표기';
+      d.dataset.source = x.source;
+      d.append(c, src, el('small', '', x.info), v);
+      return d;
+    }));
+    if (r) text(say, r.say);
+  };
   const showNote = () => {
     const k = workOf(shown());
     if (k !== noteKey) {
       noteKey = k;
       mine.value = noteOf(shown());
-      found.replaceChildren();
       text(say, k ? '' : live ? '이 사이트는 주소로 작품을 구별할 수 없어 작품 노트를 쓸 수 없습니다.' : '소설을 열면 쓸 수 있습니다.');
+      drawNamed();
     }
     mine.disabled = !k;
-    checkBtn.disabled = !k || checking;
+    checkBtn.disabled = !k || !!checking;
     allBtn.hidden = putBtn.hidden = !found.firstChild;
   };
 
@@ -272,9 +302,8 @@
   };
   const read = (store, url) => db(store, 'readonly', s => s.get(url));
   // 번역된 편 중 가장 뒤에서부터 10편을 모읍니다.
-  const gather = async () => {
-    const work = noteKey, eps = [];
-    let url = shown();
+  const gather = async url => {
+    const work = workOf(url), eps = [];
     for (let n = 0; n < 200; n++) {
       const next = (await read('episode', url))?.next;
       if (!next || workOf(next) !== work || await read('translation', next) === undefined) break;
@@ -291,19 +320,19 @@
     }
     return eps;
   };
-  const askNames = async eps => {
+  const askNames = async (eps, url, got) => {
     const model = nameModel(), called = NAMERS.find(m => m[0] === model)?.[1] || model, common = $('#note')?.value || '';
     const prompt = `아래는 한 소설의 원문과 한국어 번역이다. 인물, 지명, 조직, 종족, 기술 같은 고유명사와 작품 고유 용어를 찾아라.
-글자《읽기》는 루비 문자다. 예: 豚頭帝《オークロード》는 豚頭帝라고 쓰고 オークロード라고 읽는다. 글자와 읽기의 느낌이 다른 것은 작가의 의도이므로 하나로 합치지 않는다.
+글자《읽기》는 루비 문자다. 예: 聖剣《エクスカリバー》는 聖剣라고 쓰고 エクスカリバー라고 읽는다. 글자와 읽기의 느낌이 다른 것은 작가의 의도이므로 하나로 합치지 않는다.
 
 source: 원문 표기. 원문에 나오는 글자 그대로. 루비가 달린 이름은 글자《읽기》 전체.
 used: 번역문에서 그 이름을 옮긴 한국어 표기를 빠짐없이. 조사와 호칭(님, 씨 등)은 빼고, 번역문에 나오는 글자 그대로.
-best: 앞으로 통일할 표기 하나. 기존 노트에 있으면 노트를 따른다. source에 루비가 있으면 best도 반드시 글자《읽기》로 쓰고, 글자는 글자대로 읽기는 읽기대로 옮긴다. 예: 돈두제《오크 로드》.
+best: 앞으로 통일할 표기 하나. 기존 노트에 있으면 노트를 따른다. source에 루비가 있으면 best도 반드시 글자《읽기》로 쓰고, 글자는 글자대로 읽기는 읽기대로 옮긴다. 예: 성검《엑스칼리버》.
 번역 표기가 둘 이상으로 갈린 것을 먼저, 그다음 자주 나오는 것부터 최대 40개. 일부러 다르게 부른 별명과 한 번만 나오는 말장난 루비는 뺀다. 일반 명사는 뺀다.
 
 [기존 노트]
 ${common}
-${mine.value}
+${noteOf(url)}
 
 ` + eps.map((e, i) => `[${i + 1} 원문]\n${e.ja}\n\n[${i + 1} 번역]\n${e.ko}`).join('\n\n');
     const str = { type: 'STRING' };
@@ -325,13 +354,42 @@ ${mine.value}
     for (const key of keys.slice(0, 3)) {
       tallyWhy('name', 1);
       tally(key, model);
-      const r = await rawFetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(key),
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(300e3) });
-      const t = await r.text();
+      // 답을 조금씩 받습니다. 전체 시간이 아니라 아무것도 오지 않은 시간이 5분일 때만 끊습니다.
+      const quit = new AbortController();
+      let timer, r, t = '', out = '', end = '';
+      const wait = () => { clearTimeout(timer); timer = setTimeout(() => quit.abort(new DOMException('', 'TimeoutError')), 300e3); };
+      try {
+        wait();
+        r = await rawFetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse&key=' + encodeURIComponent(key),
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: quit.signal });
+        if (!r.ok) t = await r.text();
+        else {
+          const rd = r.body.getReader(), dec = new TextDecoder();
+          for (let x; !(x = await rd.read()).done;) {
+            wait();
+            const lines = (t + dec.decode(x.value, { stream: true })).split('\n');
+            t = lines.pop();
+            for (const l of lines) take(l);
+          }
+          take(t);
+        }
+      } catch (e) {
+        // 답을 다 받지 못한 요청도 한도에는 들어가므로 낭비로 셉니다.
+        // 연결조차 안 된 것은 구글이 받지 않았으므로 세지 않습니다.
+        if (!r && e.name === 'TypeError') { tallyWhy('name', -1); untally(key, model); throw new Error('인터넷에 연결하지 못했습니다.'); }
+        tallyLost('cut');
+        throw e;
+      } finally { clearTimeout(timer); }
+      function take(l) {
+        if (!l.startsWith('data:')) return;
+        const d = JSON.parse(l.slice(5)), c = d.candidates?.[0];
+        end = c?.finishReason || d.promptFeedback?.blockReason || end;
+        out += (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+        got((out.match(/"source"/g) || []).length);
+      }
       if (r.ok) {
-        const c = JSON.parse(t).candidates?.[0], out = (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-        if (!out) { tallyLost('block'); throw new Error(called + ' 모델이 답을 주지 않았습니다. (' + (c?.finishReason || '차단됨') + ')'); }
-        return JSON.parse(out);
+        if (!out) { tallyLost('block'); throw new Error(called + ' 모델이 답을 주지 않았습니다. (' + (end || '차단됨') + ')'); }
+        try { return JSON.parse(out); } catch (e) { tallyLost('cut'); throw e; }
       }
       tallyWhy('name', -1);
       tallyLost('no');
@@ -342,18 +400,18 @@ ${mine.value}
     }
     throw new Error(why);
   };
-  const check = async () => {
-    const work = noteKey;
-    checking = true;
-    found.replaceChildren();
-    text(say, '번역된 편을 모으는 중…');
+  const check = async (url = shown()) => {
+    const work = workOf(url), busy = t => setNamed(work, { say: t, list: [], busy: true });
+    if (!work || checking) return;
+    checking = work;
+    busy('번역된 편을 모으는 중…');
     render();
     try {
-      const eps = await gather();
+      const eps = await gather(url);
       if (!eps.length) throw new Error('번역이 끝난 편이 없습니다.');
-      text(say, eps.length + '편을 검사하는 중… 몇 분 걸릴 수 있습니다.');
-      const list = await askNames(eps);
-      if (noteKey !== work) return;
+      busy(eps.length + '편을 검사하는 중… 몇 분 걸릴 수 있습니다.');
+      let seen = 0;
+      const list = await askNames(eps, url, n => { if (n > seen) { seen = n; busy(eps.length + '편에서 이름 ' + n + '개를 찾는 중…'); } });
       const ja = eps.map(e => e.ja).join('\n'), ko = eps.map(e => e.ko).join('\n');
       // 답을 그대로 믿지 않고, 원문과 번역문에 실제로 나오는지 세어 확인합니다.
       const fix = x => {
@@ -376,40 +434,29 @@ ${mine.value}
         const ruby = x.source.includes('《');
         return { ...x, used, split: new Set(used.map(w => w[0]).filter(w => !ruby || w.includes('《')).map(w => w.replace(/\s/g, ''))).size > 1 };
       }).filter(x => x.used.length).sort((a, b) => b.split - a.split);
-      for (const x of names) {
-        const r = el('div'), c = el('input'), v = el('input'), src = el('label', '', x.source);
-        r.className = 'ah-name';
-        c.type = 'checkbox';
-        c.checked = x.split;
-        c.id = 'ah-n' + found.children.length;
-        src.htmlFor = c.id;
-        v.type = 'text';
-        v.value = x.best;
-        v.ariaLabel = x.source + '의 표기';
-        r.dataset.source = x.source;
-        r.append(c, src, el('small', '', (x.split ? '갈림: ' : '') + x.used.map(w => w[0] + ' ' + w[1] + '번').join(' · ')), v);
-        found.append(r);
-      }
       const n = names.filter(x => x.split).length;
-      text(say, !names.length ? '노트에 넣을 이름을 찾지 못했습니다.' : eps.length + '편에서 이름 ' + names.length + '개를 찾았고, ' +
-        (n ? n + '개는 표기가 갈렸습니다. 확인하고 고친 뒤 노트에 넣으세요.' : '표기가 갈린 것은 없습니다. 필요한 것만 골라 넣으세요.'));
+      checking = '';
+      setNamed(work, { list: names.map(x => ({ source: x.source, pick: x.split, best: x.best, info: (x.split ? '갈림: ' : '') + x.used.map(w => w[0] + ' ' + w[1] + '번').join(' · ') })), busy: false, say: !names.length ? '노트에 넣을 이름을 찾지 못했습니다.' : eps.length + '편에서 이름 ' + names.length + '개를 찾았고, ' +
+        (n ? n + '개는 표기가 갈렸습니다. 확인하고 고친 뒤 노트에 넣으세요.' : '표기가 갈린 것은 없습니다. 필요한 것만 골라 넣으세요.') });
     } catch (e) {
-      if (noteKey === work) text(say, '검사하지 못했습니다. ' + (e.name === 'TimeoutError' ? '5분 동안 응답이 없었습니다.' : e instanceof SyntaxError ? '답을 읽을 수 없습니다. 다시 해 주세요.' : e.message));
-    } finally { checking = false; render(); }
+      checking = '';
+      setNamed(work, { list: [], busy: false, say: '검사하지 못했습니다. ' + (e.name === 'TimeoutError' ? '5분 동안 응답이 없어 그만뒀습니다. 요청 1번은 쓴 것으로 셉니다.' : e instanceof SyntaxError ? '답을 읽을 수 없습니다. 다시 해 주세요.' : e.message) });
+    } finally { checking = ''; render(); }
+  };
+  // 고른 이름을 그 작품의 노트에 넣고, 다 쓴 검사 결과는 지웁니다. 지금 연 소설과 다른 작품이어도 됩니다.
+  const putIn = (url, list) => {
+    const work = workOf(url), n = load('ah-notes');
+    let lines = (n[work] || '').split('\n').filter(l => l.trim());
+    for (const x of list) lines = [...lines.filter(l => !l.startsWith(x.source + '=') && !l.startsWith(x.source.split('《')[0] + '=')), x.source + '=' + x.best];
+    n[work] = lines.join('\n');
+    save('ah-notes', n);
+    if (noteKey === work) mine.value = n[work];
+    setNamed(work, null);
   };
   const putNames = () => {
-    let lines = mine.value.split('\n').filter(l => l.trim()), n = 0;
-    for (const r of found.children) {
-      const v = r.querySelector('[type=text]').value.trim(), k = r.dataset.source + '=';
-      if (!r.querySelector('[type=checkbox]').checked || !v) continue;
-      lines = lines.filter(l => !l.startsWith(k) && !l.startsWith(r.dataset.source.split('《')[0] + '='));
-      lines.push(k + v);
-      n++;
-    }
+    const list = [...found.children].filter(r => r.querySelector('[type=checkbox]').checked).map(r => ({ source: r.dataset.source, best: r.querySelector('[type=text]').value.trim() })).filter(x => x.best), n = list.length;
     if (!n) { text(say, '넣을 이름을 골라 주세요.'); return; }
-    mine.value = lines.join('\n');
-    saveNote();
-    found.replaceChildren();
+    putIn(shown(), list);
     text(say, n + '개를 노트에 넣었습니다. 다음에 보내는 번역부터 적용됩니다.\n이미 번역한 편은 아래의 “이 편 다시 번역”을 눌러야 바뀝니다.');
     render();
   };
@@ -1199,8 +1246,11 @@ ${mine.value}
     try { tick(); } catch (e) { odd = e.message; text(pill, status()); }
   };
   try { alarm = new Worker(URL.createObjectURL(new Blob(['let t;onmessage=e=>{clearInterval(t);if(e.data)t=setInterval(()=>postMessage(0),e.data)}']))); alarm.onmessage = beat; } catch {}
-  document.addEventListener('click', () => { lastWork = Date.now(); }, true);
-  setInterval(beat, 300);
+  let loopAt = 0;
+  const loop = () => { clearTimeout(loopAt); beat(); loopAt = setTimeout(loop, pace ? 300 : 1000); };
+  const kick = () => { lastWork = Date.now(); loop(); };
+  document.addEventListener('click', kick, true);
+  loop();
   db('episode', 'readonly', s => s.count()).catch(() => { odd = '저장소를 열 수 없음'; });
 
   window.__ahead = {
@@ -1253,6 +1303,12 @@ ${mine.value}
     finish: yes => { if (!on) return; if (yes === false) closing = ''; else if (closing !== 'done') closing = 'on'; render(); },
     spent: spentToday,
     // 지금 받는 편들과 진행률, 고른 수만큼 동시에 받지 못하는 까닭을 알려 줍니다.
+    // 이름 검사. 지금 연 소설과 상관없이 주소로 작품을 정합니다.
+    check: url => checking ? (checking === workOf(url) ? 'ok' : 'busy') : !workOf(url) ? 'none' : (check(url), 'ok'),
+    names: url => named(workOf(url)) || { say: '', list: [], busy: false },
+    put: putIn,
+    naming: () => checking ? { work: checking, say: load('ah-named')[checking]?.say || '' } : null,
+    namedOf: work => named(work)?.say || '',
     side: () => {
       const urls = [...new Set([live, ...ahead, ...running().map(j => j.url)])].filter(u => /^https?:/.test(u)), list = [];
       for (const url of urls) {
@@ -1292,6 +1348,7 @@ ${mine.value}
   };
   const reset = (run, side) => {
     drop();
+    setTimeout(kick, 0);
     stale.clear();
     misses.clear();
     picks = null;
