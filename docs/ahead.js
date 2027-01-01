@@ -127,17 +127,19 @@
 #ah-use summary b::after{content:'▾';display:inline-block;margin-left:.4rem;font-weight:400}
 #ah-use[open] summary b::after{transform:rotate(180deg)}
 #ah-use div{display:grid;gap:.5rem;padding-bottom:.25rem}
+#ah-use nav{display:flex;flex-wrap:wrap;gap:.25rem}
+#ah-use nav button{min-height:32px;padding:0 .6rem;font-size:12px;background:transparent;color:inherit;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:16px}
+#ah-use nav button[aria-pressed=true]{background:#add8a8;color:#10240f}
+#ah-use ol{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:0;padding:0;list-style:none}
+#ah-use li{--c:#4f9a49;position:relative;height:36px;margin:0;border-radius:5px;text-align:center;font-size:14px;line-height:1;background:linear-gradient(to top,color-mix(in srgb,var(--c) 45%,transparent) var(--n),color-mix(in srgb,currentColor 9%,transparent) var(--n))}
+#ah-use li small{position:absolute;top:3px;left:4px;font-size:9px;line-height:1;opacity:.7}
+#ah-use li b{position:absolute;inset:auto 0 5px;font-weight:600}
+#ah-use b{font-variant-numeric:tabular-nums}
+#ah-use .ah-full{--c:#d2502a}
+#ah-use .ah-none b{opacity:.45}
+#ah-use p{margin:0;text-indent:0;font-size:12px;line-height:1.4;opacity:.75}
 #ah-panel{max-height:calc(100vh - 5.5rem);max-height:calc(100dvh - 5.5rem);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
 #ah-panel>*{flex-shrink:0}
-#ah-use section{display:grid;gap:.5rem;padding:.6rem .7rem;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:8px}
-#ah-use h4{margin:0;font-size:13px;line-height:1.3;font-weight:600}
-#ah-use p{display:grid;grid-template-columns:1fr auto;gap:.25rem .5rem;margin:0;text-indent:0;font-size:13px;line-height:1.3}
-#ah-use b{font-weight:600;font-variant-numeric:tabular-nums}
-#ah-use p>i{grid-column:1/-1;display:block;height:6px;border-radius:3px;background:color-mix(in srgb,currentColor 16%,transparent);overflow:hidden}
-#ah-use p>i>i{display:block;height:100%;border-radius:3px;background:#4f9a49}
-#ah-use .ah-full b{color:color-mix(in srgb,#d2502a 75%,currentColor)}
-#ah-use .ah-full>i>i{background:#c8552f}
-#ah-use small{font-size:12px;line-height:1.4;opacity:.75}
 #ah-ui button:focus-visible,#ah-end button:focus-visible{outline:2px solid rgb(84,134,80);outline-offset:2px}`;
   document.head.append(css);
 
@@ -354,38 +356,42 @@ ${mine.value}
   const useBox = el('details', 'ah-use'), useSum = el('summary'), useList = el('div');
   useBox.append(useSum, useList);
   useBox.addEventListener('toggle', () => { if (useBox.open) useBox.scrollIntoView({ block: 'nearest' }); });
-  // 막대는 무료 키의 하루 한도로 알려진 20번을 기준으로 그립니다. 실제 한도는 키마다 다를 수 있습니다.
+  // 칸은 무료 키의 하루 한도로 알려진 20번을 가득 찬 것으로 그립니다. 실제 한도는 키마다 다를 수 있습니다.
   const perDay = 20;
-  let useDrawn = '';
+  let useDrawn = '', useModel = '';
   const showUse = () => {
-    const u = usage(), keys = keyList().map(k => {
-      const id = mark(k), m = u.sent[id] || {};
-      const names = [...new Set([...Object.keys(m), ...Object.keys(u.full).filter(f => f.startsWith(id + 'gemini')).map(f => f.slice(id.length))])];
-      return names.map(x => ({ name: x.replace('gemini-', '').replace(/-/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase()), model: x, n: m[x] || 0, full: !!u.full[id + x] })).sort((p, q) => q.n - p.n);
-    });
-    const sig = JSON.stringify(keys);
+    const u = usage(), ids = keyList().map(mark), sums = {};
+    for (const id of ids) {
+      for (const m in u.sent[id]) sums[m] = (sums[m] || 0) + u.sent[id][m];
+      for (const k in u.full) if (k.startsWith(id + 'gemini')) sums[k.slice(id.length)] ??= 0;
+    }
+    // 한도는 모델마다 따로라서 칸에는 한 모델만 보여 주고, 위의 모델 이름을 눌러 바꿉니다.
+    const models = Object.keys(sums).sort((a, b) => sums[b] - sums[a]), now = models.includes(useModel) ? useModel : models[0];
+    const sig = JSON.stringify([ids, u, now]);
     if (sig === useDrawn) return;
     useDrawn = sig;
-    const total = keys.flat().reduce((t, x) => t + x.n, 0);
-    useSum.replaceChildren(el('span', '', '오늘 보낸 요청'), el('b', '', total + '번'));
+    useSum.replaceChildren(el('span', '', '오늘 보낸 요청'), el('b', '', models.reduce((t, m) => t + sums[m], 0) + '번'));
     const west = +new Date().toLocaleString('en', { timeZone: 'America/Los_Angeles', timeZoneName: 'shortOffset' }).match(/GMT([+-]\d+)/)[1];
     const hour = (((-west * 60 - new Date().getTimezoneOffset()) / 60) % 24 + 24) % 24;
-    const idle = keys.map((k, i) => k.length ? 0 : i + 1).filter(Boolean);
-    useList.replaceChildren(...keys.flatMap((k, i) => {
-      if (!k.length) return [];
-      const box = el('section');
-      box.append(el('h4', '', i + 1 + '번 키'), ...k.map(x => {
-        const line = el('p'), bar = el('i'), fill = el('i');
-        line.title = x.model;
-        if (x.full) line.className = 'ah-full';
-        fill.style.width = (x.full ? 100 : Math.min(100, x.n / perDay * 100)) + '%';
-        bar.append(fill);
-        line.append(el('span', '', x.name), el('b', '', x.full ? x.n + '번 · 한도 끝' : x.n + '번'), bar);
-        return line;
-      }));
-      return [box];
-    }), ...(idle.length ? [el('small', '', '아직 안 쓴 키: ' + idle.join(', ') + '번')] : []),
-    el('small', '', '막대는 하루 ' + perDay + '번 기준 · 매일 ' + hour + '시 초기화'), el('small', '', '이 기능이 보낸 것만 셉니다'));
+    const tabs = el('nav'), grid = el('ol');
+    tabs.append(...models.map(m => {
+      const t = el('button', '', m.replace('gemini-', '').replace(/-/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase()) + ' ' + sums[m], () => { useModel = m; showUse(); });
+      t.ariaPressed = m === now;
+      return t;
+    }));
+    let over = 0;
+    grid.append(...ids.map((id, i) => {
+      const n = u.sent[id]?.[now] || 0, full = !!u.full[id + now], c = el('li');
+      over += full;
+      c.className = full ? 'ah-full' : n ? '' : 'ah-none';
+      c.style.setProperty('--n', (full ? 100 : Math.min(100, n / perDay * 100)) + '%');
+      c.title = i + 1 + '번 키: ' + n + '번' + (full ? ' (한도 끝)' : '');
+      c.ariaLabel = c.title;
+      c.append(el('small', '', i + 1 + ''), el('b', '', n + ''));
+      return c;
+    }));
+    useList.replaceChildren(...(models.length ? [tabs] : []), grid,
+      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 이 기능이 보낸 것만'));
   };
   const again = el('button', '', '다시 시도', () => retry());
   const count = el('select', 'ah-count'), label = el('label', '', '미리 번역할 편 수');
