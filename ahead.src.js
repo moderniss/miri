@@ -443,7 +443,29 @@ ${mine.value}
   power.className = 'ah-plain';
   const guide = el('button', '', '사용법 보기', () => open('https://moderniss.github.io/miri/', '_blank', 'noopener'));
   guide.className = 'ah-plain';
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, power, el('small', 'ah-ver', '버전 {{VERSION}}'));
+  // 저장된 번역을 모두 파일 하나로 받아 안드로이드 앱에서 가져옵니다. API 키와 설정은 넣지 않습니다.
+  const packBtn = el('button', '', '앱으로 내보내기', async () => {
+    packBtn.disabled = true;
+    try {
+      const keys = (await db('translation', 'readonly', s => s.getAllKeys())).filter(k => /^https?:/.test(k));
+      let file = new Blob([JSON.stringify({ miri: 1, notes: load('ah-notes') }) + '\n']), rows = [], n = 0;
+      for (const [i, url] of keys.entries()) {
+        const ko = await read('translation', url), e = await read('episode', url) || {};
+        if (typeof ko === 'string' && ko) { rows.push(JSON.stringify({ url, ko, ja: await read('original', url), prev: e.prev, next: e.next }) + '\n'); n++; }
+        if (rows.length > 49 || i === keys.length - 1) { file = new Blob([file, ...rows]); rows = []; text(packBtn, '모으는 중… ' + (i + 1) + '/' + keys.length); }
+      }
+      if (!n) { alert('저장된 번역이 없습니다.'); return; }
+      const a = el('a');
+      a.href = URL.createObjectURL(file);
+      a.download = '미리번역-' + new Date().toLocaleDateString('en-CA') + '.json';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+    } catch (e) { alert('내보내지 못했습니다. ' + e.message); } finally { packBtn.disabled = false; text(packBtn, '앱으로 내보내기'); }
+  });
+  packBtn.className = 'ah-plain';
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, packBtn, power, el('small', 'ah-ver', '버전 {{VERSION}}'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
