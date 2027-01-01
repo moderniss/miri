@@ -35,7 +35,7 @@
   // ---------- 동시 번역 ----------
   // jobs: 보낸 번역 요청과 받은 내용. 콜로모가 다른 편으로 옮겨가도 계속 받고, 그 편으로 돌아오면 이어서 건네줍니다.
   // ahead: live 다음으로 미리 요청을 보내 둔 편. liveJob: live가 지금 받고 있는 요청.
-  const sleepers = [];
+  const sleepers = [], cooling = new Map(), recent = new Map(), kin = new Set();
   const jobs = new Map(), resting = new Map();
   let ahead = [], liveJob = null, scouting = null, scoutUrl = '', scoutErr = '', scoutAt = 0, navs = 0, hooked = 0;
   let par = Math.max(1, +localStorage.getItem('ah-par') || 1);
@@ -54,14 +54,26 @@
   const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
   const mark = key => { let h = 5381; for (const c of key) h = (h * 33 ^ c.charCodeAt()) >>> 0; return h.toString(36); };
   const usage = () => { const u = load('ah-use'); return u.day === today() ? u : { day: today(), sent: {}, full: {} }; };
-  const tally = (key, model) => { const u = usage(), m = u.sent[mark(key)] ??= {}; m[model] = (m[model] || 0) + 1; save('ah-use', u); };
+  const tally = (key, model) => { const u = usage(), m = u.sent[mark(key)] ??= {}; m[model] = (m[model] || 0) + 1; save('ah-use', u); const now = Date.now(); recent.set(model + key, [...(recent.get(model + key) || []).filter(t => now - t < 60e3), now]); };
+  // 오늘 적게 쓴 키부터 씁니다. 횟수가 같으면 목록 순서를 지킵니다.
+  const evenly = (keys, model) => { const u = usage(), n = k => u.sent[mark(k)]?.[model] || 0; return [...keys].sort((a, b) => n(a) - n(b)); };
   const rest = (key, model, ms) => resting.set(model + key, Date.now() + ms);
   // 거절 이유에 맞춰 키를 쉬게 합니다. 번역 요청과 이름 검사가 함께 씁니다.
   const refuse = (key, model, code, body) => {
     const broken = code < 500 && code !== 429 && /API.key|PERMISSION_DENIED|CONSUMER_SUSPENDED|authentication/i.test(body);
     if (broken) rest(key, model, 36e5);
     else if (code === 429 && /PerDay|per day/i.test(body)) { const u = usage(); u.full[mark(key) + model] = 1; save('ah-use', u); }
-    else if (code === 429) rest(key, model, 60e3);
+    else if (code === 429) {
+      // 분당 한도는 구글이 알려 준 시간만큼, 없으면 1분 쉽니다.
+      const ms = Math.min(90, Math.max(3, +body.match(/"retryDelay":\s*"([\d.]+)s"/)?.[1] + 1 || 60)) * 1e3;
+      // 1분 동안 두 번도 안 보낸 키가 걸렸다면 다른 키와 한 프로젝트라서 한도를 나눠 쓰는 것입니다.
+      // 그런 키들은 하나가 걸리면 함께 쉬게 해서, 거절될 요청을 키마다 보내 보지 않습니다.
+      if ((recent.get(model + key) || []).length < 3) kin.add(model + key);
+      for (const k of kin.has(model + key) ? keyList().filter(k => kin.has(model + k)) : [key]) {
+        rest(k, model, ms);
+        cooling.set(model + k, Date.now() + ms);
+      }
+    }
     else if (code > 499) rest(key, model, 180e3);
     return broken;
   };
@@ -121,6 +133,7 @@
 .ah-name input[type=checkbox]{all:revert;width:24px;height:24px;margin:0;accent-color:#3c7a37}
 .ah-name label{display:block;min-height:32px;line-height:32px;font-size:16px}
 .ah-name input[type=text],.ah-name small{grid-column:2}
+#ah-ver{text-align:center;font-size:12px;opacity:.7}
 #ah-use summary{min-height:36px;padding:.5rem 0;cursor:pointer}
 #ah-use summary{display:flex;justify-content:space-between;align-items:center;gap:.5rem;list-style:none}
 #ah-use summary::-webkit-details-marker{display:none}
@@ -253,7 +266,7 @@ ${mine.value}
     });
     const list = keyList(), busyKeys = running().map(j => j.key);
     if (!list.length) throw new Error('구글 AI 스튜디오 API 키가 필요합니다. 설정에서 키를 저장해 주세요.');
-    const keys = list.filter(k => usable(k, model)).sort((a, b) => busyKeys.includes(a) - busyKeys.includes(b));
+    const keys = evenly(list.filter(k => usable(k, model)), model).sort((a, b) => busyKeys.includes(a) - busyKeys.includes(b));
     let why = '모든 키가 오늘 Helium 한도를 다 썼거나 잠시 쉬는 중입니다.';
     // 거절되면 다른 키로 두 번까지만 더 보냅니다.
     for (const key of keys.slice(0, 3)) {
@@ -430,7 +443,7 @@ ${mine.value}
   power.className = 'ah-plain';
   const guide = el('button', '', '사용법 보기', () => open('https://moderniss.github.io/miri/', '_blank', 'noopener'));
   guide.className = 'ah-plain';
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, power);
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, power, el('small', 'ah-ver', '버전 1월 1일 19:42'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
@@ -440,18 +453,18 @@ ${mine.value}
   const status = () => {
     if (!on) return '미리 번역 꺼짐';
     if (odd) return '⚠ 사이트 변경 확인';
-    const slow = busy() && Date.now() - stallAt < 8e3;
+    const slow = busy() && Date.now() - stallAt < 8e3, held = running().length > 0 && running().every(j => j.hold);
     if (at >= 0) {
       const done = snaps.length - 1 - at + (ready() ? 1 : 0);
       const p = $('#loading-progress-message').textContent.match(/^\d+/);
       const many = running().length;
-      const doing = err ? failText() : want ? '넘어가는 중…' : slow ? '응답 없어 키 변경' : many > 1 ? many + '편 번역 중' : oldOut || expecting || scouting ? '불러오는 중' :
+      const doing = err ? failText() : want ? '넘어가는 중…' : slow ? '응답 없어 키 변경' : held ? '한도 풀리길 대기' : many > 1 ? many + '편 번역 중' : oldOut || expecting || scouting ? '불러오는 중' :
         busy() ? (p ? p[0] + '%' : '번역 중') : noNext === 'last' ? '마지막' : noNext ? '확인 실패' : '';
       return done ? done + '편 준비됨' + (doing && ' · ' + doing) : '다음 편 ' + doing;
     }
     if (slow) return '응답 없어 키 변경';
     if (err) return failText();
-    if (busy()) return '이번 편 번역 중';
+    if (busy()) return held ? '한도 풀리길 대기' : '이번 편 번역 중';
     if (expecting) return '다음 편 찾는 중';
     if (noNext) return noNext === 'last' ? '다음 편 없음' : '다음 편 확인 실패';
     return stopped ? '번역 중지됨' : '미리 번역 대기';
@@ -798,19 +811,20 @@ ${mine.value}
   const start = (u, o) => {
     const j = { url: scoutUrl || live, parts: [], wake: [], end: false, fail: false, served: -1, key: '', at: Date.now(), lag: 0 };
     const asked = decodeURIComponent(u.match(/[?&]key=([^&]*)/)?.[1] || ''), model = u.match(/models\/([^:?]+)/)?.[1] || '', tried = new Set();
-    let c, timer, kill, stall, dead = false;
+    let c, timer, kill, stall, dead = false, waits = 0;
     // 실제로 재 보니 첫 응답이 205초, 중간 멈춤이 179초 걸리고도 정상으로 끝난 요청이 있어 5분까지 기다립니다.
     const arm = () => {
       clearTimeout(timer);
       timer = setTimeout(() => { stallAt = Date.now(); if (asked) rest(j.key, model, 180e3); kill(new TypeError('Failed to fetch')); c.abort(); }, 300e3);
     };
     const finish = e => { clearTimeout(timer); j.end = true; j.error = e; j.fail = !!e; if (!e && j.lag < 20e3) cap = Math.min(par, cap + 1); j.wake.splice(0).forEach(f => f()); };
-    j.cut = () => { dead = true; c.abort(); };
-    // 다른 편이 쓰고 있는 키는 피합니다. 쉬는 키가 없으면 콜로모가 고른 키를 그대로 씁니다.
+    j.cut = () => { dead = true; c?.abort(); };
+    // 콜로모는 늘 목록의 앞 키부터 고르므로, 다른 편이 쓰지 않는 키 중 오늘 가장 적게 쓴 것으로 바꿉니다.
+    // 쓸 수 있는 키가 없으면 콜로모가 고른 키를 그대로 씁니다.
     const choose = () => {
       const used = running().filter(x => x !== j).map(x => x.key);
-      const good = (asked ? [asked, ...keyList()] : []).filter(k => !tried.has(k) && usable(k, model));
-      return good.find(k => !used.includes(k)) || (good.includes(asked) ? asked : good[0]) || asked;
+      const good = evenly((asked ? [...new Set([...keyList(), asked])] : []).filter(k => !tried.has(k) && usable(k, model)), model);
+      return good.find(k => !used.includes(k)) || good[0] || asked;
     };
     const pump = async rd => {
       try {
@@ -826,8 +840,26 @@ ${mine.value}
         finish();
       } catch (e) { finish(e); }
     };
+    // 쓸 수 있는 키가 하나도 없고 분당 한도에 걸린 키가 있으면, 가장 먼저 풀리는 때까지 보내지 않고 기다립니다.
+    const settle = async () => {
+      if (!asked) return false;
+      const keys = [...new Set([...keyList(), asked])], until = k => cooling.get(model + k) || 0;
+      if (waits > 2 || keys.some(k => !tried.has(k) && usable(k, model))) return false;
+      const t = Math.min(...keys.map(until).filter(t => t > Date.now()));
+      if (t === Infinity) return false;
+      waits++;
+      clearTimeout(timer);
+      j.key = '';
+      j.hold = true;
+      while (Date.now() < t && !dead) await new Promise(r => sleepers.push(r));
+      j.hold = false;
+      if (dead) throw new DOMException('Aborted', 'AbortError');
+      for (const k of keys) if (until(k) && until(k) <= Date.now()) tried.delete(k);
+      return true;
+    };
     j.head = (async () => {
       for (;;) {
+        try { await settle(); } catch (e) { finish(e); throw e; }
         const key = j.key = choose();
         c = new AbortController();
         j.at = Date.now();
@@ -847,6 +879,8 @@ ${mine.value}
           // 바꿔 쓴 키의 한도 초과를 알리면 콜로모가 엉뚱한 키를 기록하므로 다른 키로 계속합니다.
           // 서버 오류는 콜로모가 그 편에서만 기억하므로 그대로 알립니다. 한 번 알릴 때마다 요청은 하나만 나갑니다.
           if (key !== asked && r.status < 500 && !broken) continue;
+          // 분당 한도는 잠깐이면 풀리므로 콜로모에 실패로 알리지 않고, 다른 키로 보내거나 기다립니다.
+          if (waits < 3 && cooling.get(model + key) > Date.now()) continue;
           finish(new Error(r.status));
           return { status: r.status, body };
         } catch (e) { finish(e); throw e; }
@@ -947,7 +981,7 @@ ${mine.value}
     wasBusy = b;
     swap();
     // 45초 동안 아무것도 오지 않는 요청이 있으면 서버가 느린 것으로 봅니다.
-    if (running().some(j => Date.now() - j.at > 45e3)) slower();
+    if (running().some(j => !j.hold && Date.now() - j.at > 45e3)) slower();
     if (scouting) { wake(on); render(); return; }
     inspect(b);
     // 다음 편 주소를 못 가져온 경우는 번역 요청을 쓰지 않으므로 1분 뒤 다시 확인합니다.
