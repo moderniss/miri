@@ -67,11 +67,21 @@
   // 한도만 쓰고 번역이 남지 않은 요청. block: 검열에 막힘, stop: 받다가 멈추거나 옮겨서 버림, cut: 중간에 끊기거나 번역이 한 줄도 없음. no: 구글이 받지 않아 한도에 안 드는 요청.
   const tallyLost = (why, n = 1) => { if (!n) return; const u = usage(), l = u.lost ??= {}; l[why] = (l[why] || 0) + n; save('ah-use', u); };
   // 콜로모에 건넸지만 아직 저장되지 않은 답의 수. 그 편이 끝내 저장되지 않으면 모두 낭비입니다.
-  const unsaved = new Map(), wasted = (url, why) => { tallyLost(why, unsaved.get(url) || 0); unsaved.delete(url); };
+  const unsaved = new Map(), keptAt = new Map(), wasted = (url, why) => { tallyLost(why, unsaved.get(url) || 0); unsaved.delete(url); };
+  // 아직 결과를 모르는 요청의 수. 받는 중이거나, 받았지만 아직 저장되지 않은 것입니다.
+  let nameOut = 0;
+  const pending = () => {
+    // 저장되지 않은 채 10분 넘게 남은 답은 쓰이지 않은 것으로 봅니다.
+    for (const url of [...unsaved.keys()]) if (Date.now() - keptAt.get(url) > 6e5) wasted(url, 'stop');
+    return nameOut + [...jobs.values()].filter(j => j.open()).length + [...unsaved.values()].reduce((a, b) => a + b, 0);
+  };
+  // 결과를 모르는 채로 페이지를 닫거나 새로 열면 그 답은 버려집니다.
+  addEventListener('pagehide', e => { if (!e.persisted) tallyLost('stop', pending()); });
   const LOST = { block: '검열에 막힘', stop: '받다가 버림', cut: '끊기거나 빈 답' };
   const spentToday = () => {
     const u = usage(), total = keyList().map(mark).reduce((t, id) => t + Object.values(u.sent[id] || {}).reduce((a, b) => a + b, 0), 0), l = u.lost || {}, lost = Math.min(total, (l.block || 0) + (l.stop || 0) + (l.cut || 0));
-    return { total, good: total - lost, lost, no: l.no || 0, why: Object.keys(LOST).filter(k => l[k]).map(k => LOST[k] + ' ' + l[k] + '번').join(' · '), late: !u.track && total > 0 };
+    const wait = Math.min(total - lost, pending());
+    return { total, good: total - lost - wait, wait, lost, no: l.no || 0, why: Object.keys(LOST).filter(k => l[k]).map(k => LOST[k] + ' ' + l[k] + '번').join(' · '), late: !u.track && total > 0 };
   };
   const asks = new Map();
   const paras = body => { try { return [...JSON.parse(body).contents.map(c => c.parts.map(p => p.text || '').join('')).join('\n').matchAll(/<p id="(\w+)">([^]*?)<\/p>/g)]; } catch { return []; } };
@@ -223,7 +233,7 @@
   const shown = () => at >= 0 ? snaps[at].url : live;
   const noteBox = el('details', 'ah-note'), mine = el('textarea'), say = el('p'), found = el('div');
   const checkBtn = el('button', '', '이름 검사 (요청 1번)', () => check()), putBtn = el('button', '', '고른 이름을 노트에 넣기', () => putNames());
-  const allBtn = el('button', '', '모두 고르기', () => found.querySelectorAll('[type=checkbox]').forEach(c => { c.checked = true; }));
+  const allBtn = el('button', '', '모두 고르기', () => found.querySelectorAll('[type=checkbox]').forEach(c => { if (c.closest('details').open) c.checked = true; }));
   // 이름 검사에 쓸 모델. 고르지 않으면 번역 모델을 따르고, 번역 모델이 자동이면 Helium을 씁니다.
   const NAMERS = [['', '번역 모델과 같게'], ['gemini-helium', '4 Helium'], ['gemini-4-hydrogen', '4 Hydrogen'], ['gemini-3.8-flash', '3.8 플래시'], ['gemini-3-flash-preview', '3.0 플래시'], ['gemini-3.5-flash-lite', '3.5 플래시 라이트'], ['gemini-3.1-flash-lite', '3.1 플래시 라이트']];
   const nameModel = () => localStorage.getItem('ah-namemodel') || $('#model')?.value.replace(/\u200b/g, '').trim() || 'gemini-helium';
@@ -260,7 +270,7 @@
   };
   const drawNamed = () => {
     const r = named(noteKey);
-    found.replaceChildren(...(r?.list || []).map((x, i) => {
+    const all = (r?.list || []).map((x, i) => {
       const d = el('div', 'ah-name'), c = el('input'), v = el('input'), src = el('label', '', x.source);
       d.className = 'ah-name';
       c.type = 'checkbox';
@@ -270,9 +280,13 @@
       v.value = x.best;
       v.ariaLabel = x.source + '의 표기';
       d.dataset.source = x.source;
-      d.append(c, src, el('small', '', x.info), v);
+      if (x.kind) src.append(el('small', '', ' ' + x.kind));
+      d.append(c, src, el('small', '', x.info), ...(x.ex || []).map(s => el('small', '', '“' + s.t + '”')), v);
       return d;
-    }));
+    }), same = all.filter((d, i) => !r.list[i].pick), fold = el('details');
+    // 표기가 갈리지 않은 것은 접어 둡니다.
+    fold.append(el('summary', '', '표기가 같은 이름 ' + same.length + '개'), ...same);
+    found.replaceChildren(...all.filter(d => !same.includes(d)), ...(same.length ? [fold] : []));
     if (r) text(say, r.say);
   };
   const showNote = () => {
@@ -320,6 +334,7 @@
     }
     return eps;
   };
+  const KINDS = ['인명', '지명', '조직', '종족', '기술', '물건', '기타'];
   const askNames = async (eps, url, got) => {
     const model = nameModel(), called = NAMERS.find(m => m[0] === model)?.[1] || model, common = $('#note')?.value || '';
     const prompt = `아래는 한 소설의 원문과 한국어 번역이다. 인물, 지명, 조직, 종족, 기술 같은 고유명사와 작품 고유 용어를 찾아라.
@@ -329,6 +344,7 @@ source: 원문 표기. 원문에 나오는 글자 그대로. 루비가 달린 �
 used: 번역문에서 그 이름을 옮긴 한국어 표기를 빠짐없이. 조사와 호칭(님, 씨 등)은 빼고, 번역문에 나오는 글자 그대로.
 best: 앞으로 통일할 표기 하나. 기존 노트에 있으면 노트를 따른다. source에 루비가 있으면 best도 반드시 글자《읽기》로 쓰고, 글자는 글자대로 읽기는 읽기대로 옮긴다. 예: 성검《엑스칼리버》.
 번역 표기가 둘 이상으로 갈린 것을 먼저, 그다음 자주 나오는 것부터 최대 40개. 일부러 다르게 부른 별명과 한 번만 나오는 말장난 루비는 뺀다. 일반 명사는 뺀다.
+kind: 그 이름의 종류. 인명, 지명, 조직, 종족, 기술, 물건, 기타 중 하나.
 
 [기존 노트]
 ${common}
@@ -343,7 +359,7 @@ ${noteOf(url)}
         // 생각하는 정도를 받지 않는 모델에는 보내지 않습니다.
         ...(/^gemini-(?![12]\b)/.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
         responseMimeType: 'application/json',
-        responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', properties: { source: str, used: { type: 'ARRAY', items: str }, best: str }, required: ['source', 'used', 'best'] } }
+        responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', properties: { source: str, used: { type: 'ARRAY', items: str }, best: str, kind: { type: 'STRING', enum: KINDS } }, required: ['source', 'used', 'best', 'kind'] } }
       }
     });
     const list = keyList(), busyKeys = running().map(j => j.key);
@@ -354,6 +370,7 @@ ${noteOf(url)}
     for (const key of keys.slice(0, 3)) {
       tallyWhy('name', 1);
       tally(key, model);
+      nameOut = 1;
       // 답을 조금씩 받습니다. 전체 시간이 아니라 아무것도 오지 않은 시간이 5분일 때만 끊습니다.
       const quit = new AbortController();
       let timer, r, t = '', out = '', end = '';
@@ -379,7 +396,7 @@ ${noteOf(url)}
         if (!r && e.name === 'TypeError') { tallyWhy('name', -1); untally(key, model); throw new Error('인터넷에 연결하지 못했습니다.'); }
         tallyLost('cut');
         throw e;
-      } finally { clearTimeout(timer); }
+      } finally { clearTimeout(timer); nameOut = 0; }
       function take(l) {
         if (!l.startsWith('data:')) return;
         const d = JSON.parse(l.slice(5)), c = d.candidates?.[0];
@@ -417,14 +434,14 @@ ${noteOf(url)}
       const fix = x => {
         // 모델이 루비를 빠뜨리고 답해도 원문에 루비가 있으면 되살립니다.
         const source = x.source && !x.source.includes('《') && readings(ja, x.source)[0] || x.source;
-        if (!source?.includes('《')) return x;
+        if (!source?.includes('《')) return { ...x, kind: KINDS.includes(x.kind) ? x.kind : '기타' };
         // 읽기가 답에 함께 있는 것만 받아, 글자가 같은 다른 단어의 루비가 섞이지 않게 합니다.
         const told = [...x.used, x.best || ''], reads = w => w.split('《')[1]?.replace('》', '');
         const used = [...new Set(told.flatMap(w => w.includes('《') || !w ? [w] : [...readings(ko, w).filter(r => told.includes(reads(r))), w]))];
         // 글자와 읽기가 같아진 것은 원래 글자의 느낌이 사라진 번역이므로 통일할 표기로 권하지 않습니다.
         const whole = w => w?.includes('《') && w.split('《')[0].trim() !== reads(w);
         const often = w => ko.split(w).length;
-        return { source, used, best: whole(x.best) ? x.best : used.filter(whole).sort((p, q) => often(q) - often(p))[0] || x.best };
+        return { source, used, kind: KINDS.includes(x.kind) ? x.kind : '기타', best: whole(x.best) ? x.best : used.filter(whole).sort((p, q) => often(q) - often(p))[0] || x.best };
       };
       const names = [...new Map(list.map(fix).map(x => [x.source, x])).values()].filter(x => x.source && x.best && ja.includes(x.source)).map(x => {
         let left = ko;
@@ -436,7 +453,23 @@ ${noteOf(url)}
       }).filter(x => x.used.length).sort((a, b) => b.split - a.split);
       const n = names.filter(x => x.split).length;
       checking = '';
-      setNamed(work, { list: names.map(x => ({ source: x.source, pick: x.split, best: x.best, info: (x.split ? '갈림: ' : '') + x.used.map(w => w[0] + ' ' + w[1] + '번').join(' · ') })), busy: false, say: !names.length ? '노트에 넣을 이름을 찾지 못했습니다.' : eps.length + '편에서 이름 ' + names.length + '개를 찾았고, ' +
+      // 예시는 저장된 번역문에서 찾으므로 요청이 들지 않습니다. 표기마다 하나씩, 모두 세 개까지 고릅니다.
+      const rows = ko.split('\n').map(l => l.trim()).filter(Boolean);
+      const shows = x => {
+        const out = [], forms = x.used.map(w => w[0]);
+        for (const w of x.split ? forms.slice(0, 3) : forms.slice(0, 1)) {
+          // '리제트'가 든 문장을 '리제'의 예로 들지 않게, 더 긴 표기를 지우고도 남는지 봅니다.
+          const longer = forms.filter(f => f !== w && f.includes(w)).sort((a, b) => b.length - a.length);
+          const has = l => longer.reduce((t, f) => t.split(f).join('\n'), l).includes(w);
+          const l = rows.find(l => l.length > w.length + 6 && has(l)) || rows.find(has);
+          if (!l) continue;
+          const i = l.indexOf(w), a = Math.max(0, i - 24), b = Math.min(l.length, i + w.length + 36);
+          out.push({ w, t: (a ? '…' : '') + l.slice(a, b) + (b < l.length ? '…' : '') });
+        }
+        return out;
+      };
+      names.sort((a, b) => b.split - a.split || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+      setNamed(work, { list: names.map(x => ({ source: x.source, kind: x.kind, ex: shows(x), pick: x.split, best: x.best, info: (x.split ? '갈림: ' : '') + x.used.map(w => w[0] + ' ' + w[1] + '번').join(' · ') })), busy: false, say: !names.length ? '노트에 넣을 이름을 찾지 못했습니다.' : eps.length + '편에서 이름 ' + names.length + '개를 찾았고, ' +
         (n ? n + '개는 표기가 갈렸습니다. 확인하고 고친 뒤 노트에 넣으세요.' : '표기가 갈린 것은 없습니다. 필요한 것만 골라 넣으세요.') });
     } catch (e) {
       checking = '';
@@ -454,7 +487,7 @@ ${noteOf(url)}
     setNamed(work, null);
   };
   const putNames = () => {
-    const list = [...found.children].filter(r => r.querySelector('[type=checkbox]').checked).map(r => ({ source: r.dataset.source, best: r.querySelector('[type=text]').value.trim() })).filter(x => x.best), n = list.length;
+    const list = [...found.querySelectorAll('.ah-name')].filter(r => r.querySelector('[type=checkbox]').checked).map(r => ({ source: r.dataset.source, best: r.querySelector('[type=text]').value.trim() })).filter(x => x.best), n = list.length;
     if (!n) { text(say, '넣을 이름을 골라 주세요.'); return; }
     putIn(shown(), list);
     text(say, n + '개를 노트에 넣었습니다. 다음에 보내는 번역부터 적용됩니다.\n이미 번역한 편은 아래의 “이 편 다시 번역”을 눌러야 바뀝니다.');
@@ -510,7 +543,7 @@ ${noteOf(url)}
     }));
     const day = spentToday(), split = el('div');
     split.className = 'ah-split';
-    split.append(...[['성공', day.good], ['낭비', day.lost], ['거절', day.no]].map(([t, n]) => { const s = el('span', '', t + ' '); s.append(el('b', '', n + '')); return s; }));
+    split.append(...[['성공', day.good], ...(day.wait ? [['진행 중', day.wait]] : []), ['낭비', day.lost], ['거절', day.no]].map(([t, n]) => { const s = el('span', '', t + ' '); s.append(el('b', '', n + '')); return s; }));
     useList.replaceChildren(split, ...(day.why ? [el('small', '', '낭비: ' + day.why + (day.late ? ' (업데이트한 뒤부터)' : ''))] : []), ...(models.length ? [tabs] : []), grid,
       el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 거절된 요청은 한도에 안 듦'),
       u.how && el('p', '', (counted < models.reduce((t, m) => t + sums[m], 0) ? '업데이트한 뒤: ' : '') + ['번역 ' + (u.how.ep || 0) + '편', u.how.left && '남은 문단 다시 요청 ' + u.how.left + '번', u.how.again && '실패 뒤 다시 요청 ' + u.how.again + '번', u.how.name && '이름 검사 ' + u.how.name + '번'].filter(Boolean).join(' · ')));
@@ -980,7 +1013,8 @@ ${noteOf(url)}
     };
     const finish = e => { clearTimeout(timer); j.end = true; j.error = e; j.fail = !!e; if (!e && j.lag < 20e3) cap = Math.min(par, cap + 1); j.wake.splice(0).forEach(f => f()); };
     // 받는 중이거나 다 받고도 쓰지 않은 요청을 버리면 낭비로 셉니다.
-    j.cut = () => { if (j.out && !dead && (!j.end || !j.fail && j.served === -1)) tallyLost('stop'); dead = true; c?.abort(); };
+    j.open = () => !!j.out && !dead && (!j.end || !j.fail && j.served === -1);
+    j.cut = () => { if (j.open()) tallyLost('stop'); dead = true; c?.abort(); };
     // 콜로모는 늘 목록의 앞 키부터 고르므로, 다른 편이 쓰지 않는 키 중 오늘 가장 적게 쓴 것으로 바꿉니다.
     // 쓸 수 있는 키가 없으면 콜로모가 고른 키를 그대로 씁니다.
     const choose = () => {
@@ -1114,7 +1148,7 @@ ${noteOf(url)}
           while (i >= j.parts.length && !j.end) await hold(new Promise(f => j.wake.push(f)));
           await hold();
           if (i < j.parts.length) { q.enqueue(j.parts[i++]); return; }
-          if (j.served === -1 && j.out && !j.fail) unsaved.set(j.url, (unsaved.get(j.url) || 0) + 1);
+          if (j.served === -1 && j.out && !j.fail) { unsaved.set(j.url, (unsaved.get(j.url) || 0) + 1); keptAt.set(j.url, Date.now()); }
           j.served = run;
           j.fail = false;
           if (j.error) q.error(j.error); else q.close();
