@@ -79,6 +79,21 @@
   };
   const usable = (key, model) => !(resting.get(model + key) > Date.now()) && !usage().full[mark(key) + model];
 
+  // ---------- 헛되이 나가는 요청 막기 ----------
+  // 콜로모는 검열로 막힌 글도 키만 바꿔 모든 키와 모델로 다시 보냅니다. 글이 막힌 것이라 결과는 같고 요청만 듭니다.
+  // 그래서 한 편이 연달아 실패하면, 그 뒤의 요청은 보내지 않고 같은 실패로 바로 답합니다. 다시 시도하면 새로 셉니다.
+  // 검열에 걸리면 콜로모가 글을 잘게 나눠 보내며 통과하기도 하므로, 번역된 것이 있으면 다시 세되 한 편에 CUT번까지만 보냅니다.
+  const misses = new Map(), LIMIT = 10, CUT = 20, EACH = { block: 5, busy: 4 };
+  const missOf = url => { if (!misses.has(url)) misses.set(url, { row: 0, by: {}, all: 0 }); return misses.get(url); };
+  const missed = (url, model, kind) => { const m = missOf(url); m.row++; if (kind === 'block') m.all ||= 1; m.by[model + ' ' + kind] = (m.by[model + ' ' + kind] || 0) + 1; };
+  const spent = (url, model) => {
+    const m = missOf(url), kinds = Object.keys(EACH), kind = kinds.find(k => m.by[model + ' ' + k] >= EACH[k]);
+    return kind || m.all >= CUT && 'block' || m.row >= LIMIT && (Object.keys(m.by).some(k => k.endsWith(' block')) ? 'block' : 'busy') || '';
+  };
+  const answer = kind => kind === 'block' ? new Response('data: {"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+    : new Response(kind === 'full' ? '{"error":{"message":"quota PerDay"}}' : '{"error":{"message":"overloaded"}}', { status: kind === 'full' ? 429 : 503 });
+  const censored = () => /검열/.test(err);
+
   // ---------- 작품별 노트 ----------
   // 주소에서 마지막의 편 번호를 뺀 것을 작품으로 봅니다. 편이 ?id= 로만 구별되는 사이트는 작품을 알 수 없어 빈 값입니다.
   const workOf = url => {
@@ -471,7 +486,7 @@ ${mine.value}
   document.body.append(view, ui);
 
   const ready = () => !(oldOut || scouting || busy() || err || stale.has(live)) && finished();
-  const failText = () => '번역 실패' + (tries < 3 || triedUrl !== live ? ' · 곧 재시도' : '');
+  const failText = () => '번역 실패' + (censored() ? ': 구글 검열에 막힘' : tries < 3 || triedUrl !== live ? ' · 곧 재시도' : '');
   const status = () => {
     if (!on) return '미리 번역 꺼짐';
     if (odd) return '⚠ 사이트 변경 확인';
@@ -586,6 +601,7 @@ ${mine.value}
   const go = url => { leave(); live = url; (url === cur() ? repl : push)(null, '', '/' + url); fire(); render(); };
   const retry = () => {
     if (noNext) { noNext = ''; render(); return; }
+    misses.delete(live);
     if (redoing === live) stale.add(live);
     reload();
   };
@@ -849,16 +865,26 @@ ${mine.value}
       return good.find(k => !used.includes(k)) || good[0] || asked;
     };
     const pump = async rd => {
+      // 끝난 까닭만 봅니다. 글이 하나도 없이 끝났으면 막힌 것으로 셉니다.
+      const dec = new TextDecoder();
+      let tail = '', said = false, why = '';
+      const peek = v => {
+        tail = (tail + dec.decode(v, { stream: true })).slice(-4000);
+        said ||= /"text"\s*:\s*"[^"]/.test(tail);
+        why = tail.match(/"(?:finishReason|blockReason)"\s*:\s*"(\w+)"/)?.[1] || why;
+      };
       try {
         for (;;) {
           const r = await Promise.race([rd.read(), stall]);
           if (r.done) break;
+          if (asked) peek(r.value);
           arm();
           j.lag = Math.max(j.lag, Date.now() - j.at);
           j.at = Date.now();
           j.parts.push(r.value);
           j.wake.splice(0).forEach(f => f());
         }
+        if (asked) { if (/^(?:STOP|MAX_TOKENS)$/.test(why) && said) Object.assign(missOf(j.url), { row: 0, by: {} }); else missed(j.url, model, /RESOURCE|INTERNAL|UNAVAILABLE|DEADLINE/.test(why) ? 'busy' : 'block'); }
         finish();
       } catch (e) { finish(e); }
     };
@@ -888,12 +914,12 @@ ${mine.value}
         stall = new Promise((_, no) => { kill = no; });
         stall.catch(() => {});
         arm();
-        if (asked) tally(key, model);
+        if (asked) { tally(key, model); const m = missOf(j.url); if (m.all) m.all++; }
         try {
           const r = await Promise.race([rawFetch(key === asked ? u : u.replace(/([?&]key=)[^&]*/, (_, p) => p + encodeURIComponent(key)), { ...o, signal: c.signal }), stall]);
           if (r.ok && r.body) { pump(r.body.getReader()); return { status: r.status, headers: r.headers }; }
           const body = await Promise.race([r.text(), stall]);
-          if (r.status > 499) slower();
+          if (r.status > 499) { slower(); if (asked) missed(j.url, model, 'busy'); }
           const broken = asked && refuse(key, model, r.status, body);
           tried.add(key);
           // 잘못됐거나 정지된 키는 콜로모가 번역 전체를 멈추므로, 알리지 않고 남은 키로 계속합니다.
@@ -918,6 +944,12 @@ ${mine.value}
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     cutting = false;
     let j = jobs.get(id);
+    const key = decodeURIComponent(u.match(/[?&]key=([^&]*)/)?.[1] || ''), model = u.match(/models\/([^:?]+)/)?.[1] || '';
+    if (key && (!j || j.served === run)) {
+      // 모든 키가 오늘 한도를 다 썼으면 물어볼 것도 없습니다.
+      const none = [...new Set([...keyList(), key])].every(k => usage().full[mark(k) + model]), kind = none ? 'full' : spent(scoutUrl || live, model);
+      if (kind) { hooked++; return answer(kind); }
+    }
     // 받는 도중에 노트를 고쳐도 이미 보낸 요청은 그대로 씁니다. 다시 번역을 누르면 새 노트로 보냅니다.
     if (!j || j.served === run) { j = start(u, { ...o, body: withNote(o.body, scoutUrl || live) }); jobs.set(id, j); }
     hooked++;
@@ -1014,7 +1046,7 @@ ${mine.value}
     else if (on && !b && !stopped && !oldOut) {
       if (triedUrl !== live) { triedUrl = live; tries = 0; }
       errAt ||= Date.now();
-      if (tries < 3 && Date.now() - errAt > [10e3, 30e3, 90e3][tries]) { tries++; errAt = 0; retry(); render(); return; }
+      if (!censored() && tries < 3 && Date.now() - errAt > [10e3, 30e3, 90e3][tries]) { tries++; errAt = 0; retry(); render(); return; }
     }
     if (redoing && !b && !err && redoing === live) redoing = '';
     if (want && !oldOut) reveal();
@@ -1056,6 +1088,20 @@ ${mine.value}
   setInterval(beat, 300);
   db('episode', 'readonly', s => s.count()).catch(() => { odd = '저장소를 열 수 없음'; });
 
-  window.__ahead = { open: () => { panel.hidden = false; fillPar(); render(); } };
+  window.__ahead = {
+    open: () => { panel.hidden = false; fillPar(); render(); },
+    // 안드로이드 앱이 페이지를 새로 열지 않고 번역을 시작합니다. 0편이면 미리 번역 없이 열기만 합니다.
+    go: (url, many, side) => {
+      drop();
+      stale.clear();
+      misses.clear();
+      redoing = odd = triedUrl = '';
+      tries = errAt = scoutAt = 0;
+      on = many > 0;
+      guard();
+      if (on) { fillPar(); par = cap = Math.min(Math.max(1, side || 1), Math.max(1, keyList().length)); setDepth(many); }
+      go(url);
+    }
+  };
   render();
 })();
