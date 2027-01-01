@@ -43,6 +43,8 @@
   let cap = par, slowAt = 0;
   // picks: 앱에서 고른 편들. 다음 편으로 이어 가지 않고 고른 편만 차례로 번역합니다. lost: 건너뛴 편.
   let picks = null, drained = false, trail = false;
+  // closing: 'on'이면 이미 요청을 보낸 편까지만 끝내는 중, 'done'이면 다 끝내고 멈춤. solo: 앱이 시작해 첫 편을 화면으로 읽는 사람이 없음.
+  let closing = '', solo = false;
   const pickAfter = url => picks.list[picks.list.indexOf(url) + 1];
   const slower = () => { if (Date.now() - slowAt > 60e3) { slowAt = Date.now(); cap = Math.max(1, cap >> 1); } };
   const running = () => [...jobs.values()].filter(j => !j.end);
@@ -156,6 +158,7 @@
 #ah-panel .ah-plain{background:transparent;color:inherit}
 #ah-note textarea,#ah-note input[type=text]{width:100%;font-size:16px;padding:.5rem;border:1px solid rgba(34,66,65,.5);border-radius:6px;background:transparent;color:inherit}
 #ah-note textarea{height:8rem;margin:.5rem 0}
+#ah-note select{width:100%;min-height:48px;font-size:16px;padding:.5rem;border:1px solid rgba(34,66,65,.5);border-radius:6px;background:Canvas;color:CanvasText}
 #ah-note p{margin:.5rem 0;text-indent:0;white-space:pre-line}
 #ah-note button{width:100%;min-height:48px;margin-top:.5rem;border-radius:6px;background:#add8a8;color:#10240f;border:1px solid rgba(34,66,65,.5)}
 #ah-note button:disabled{opacity:.4}
@@ -209,14 +212,22 @@
 
   const shown = () => at >= 0 ? snaps[at].url : live;
   const noteBox = el('details', 'ah-note'), mine = el('textarea'), say = el('p'), found = el('div');
-  const checkBtn = el('button', '', '이름 검사 (Helium 요청 1번)', () => check()), putBtn = el('button', '', '고른 이름을 노트에 넣기', () => putNames());
+  const checkBtn = el('button', '', '이름 검사 (요청 1번)', () => check()), putBtn = el('button', '', '고른 이름을 노트에 넣기', () => putNames());
   const allBtn = el('button', '', '모두 고르기', () => found.querySelectorAll('[type=checkbox]').forEach(c => { c.checked = true; }));
+  // 이름 검사에 쓸 모델. 고르지 않으면 번역 모델을 따르고, 번역 모델이 자동이면 Helium을 씁니다.
+  const NAMERS = [['', '번역 모델과 같게'], ['gemini-helium', '4 Helium'], ['gemini-4-hydrogen', '4 Hydrogen'], ['gemini-3.8-flash', '3.8 플래시'], ['gemini-3-flash-preview', '3.0 플래시'], ['gemini-3.5-flash-lite', '3.5 플래시 라이트'], ['gemini-3.1-flash-lite', '3.1 플래시 라이트']];
+  const nameModel = () => localStorage.getItem('ah-namemodel') || $('#model')?.value.replace(/\u200b/g, '').trim() || 'gemini-helium';
+  const namer = el('select'), namerBox = el('label', '', '이름 검사 모델 ');
+  NAMERS.forEach(m => { const o = el('option', '', m[1]); o.value = m[0]; namer.append(o); });
+  namer.value = localStorage.getItem('ah-namemodel') || '';
+  namer.addEventListener('change', () => localStorage.setItem('ah-namemodel', namer.value));
+  namerBox.append(namer);
   let noteKey = null, checking = false;
   noteBox.className = options.querySelector('details')?.className || '';
   mine.ariaLabel = '이 작품의 번역 노트';
   mine.placeholder = '이 작품에만 쓰는 노트. 위의 번역 노트에 더해집니다.\n예시:\nリムル=리무루\n豚頭帝《オークロード》=돈두제《오크 로드》';
   say.setAttribute('role', 'status');
-  noteBox.append(el('summary', '', '이 작품 노트 · 이름 검사'), mine, checkBtn, say, found, allBtn, putBtn);
+  noteBox.append(el('summary', '', '이 작품 노트 · 이름 검사'), mine, namerBox, checkBtn, say, found, allBtn, putBtn);
   const saveNote = () => {
     const n = load('ah-notes');
     if (mine.value.trim()) n[noteKey] = mine.value; else delete n[noteKey];
@@ -271,7 +282,7 @@
     return eps;
   };
   const askNames = async eps => {
-    const model = 'gemini-helium', common = $('#note')?.value || '';
+    const model = nameModel(), called = NAMERS.find(m => m[0] === model)?.[1] || model, common = $('#note')?.value || '';
     const prompt = `아래는 한 소설의 원문과 한국어 번역이다. 인물, 지명, 조직, 종족, 기술 같은 고유명사와 작품 고유 용어를 찾아라.
 글자《읽기》는 루비 문자다. 예: 豚頭帝《オークロード》는 豚頭帝라고 쓰고 オークロード라고 읽는다. 글자와 읽기의 느낌이 다른 것은 작가의 의도이므로 하나로 합치지 않는다.
 
@@ -290,7 +301,8 @@ ${mine.value}
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       safetySettings: ['HARASSMENT', 'HATE_SPEECH', 'SEXUALLY_EXPLICIT', 'DANGEROUS_CONTENT', 'CIVIC_INTEGRITY'].map(c => ({ category: 'HARM_CATEGORY_' + c, threshold: 'OFF' })),
       generationConfig: {
-        thinkingConfig: { thinkingLevel: 'low' },
+        // 생각하는 정도를 받지 않는 모델에는 보내지 않습니다.
+        ...(/^gemini-(?![12]\b)/.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
         responseMimeType: 'application/json',
         responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', properties: { source: str, used: { type: 'ARRAY', items: str }, best: str }, required: ['source', 'used', 'best'] } }
       }
@@ -298,7 +310,7 @@ ${mine.value}
     const list = keyList(), busyKeys = running().map(j => j.key);
     if (!list.length) throw new Error('구글 AI 스튜디오 API 키가 필요합니다. 설정에서 키를 저장해 주세요.');
     const keys = evenly(list.filter(k => usable(k, model)), model).sort((a, b) => busyKeys.includes(a) - busyKeys.includes(b));
-    let why = '모든 키가 오늘 Helium 한도를 다 썼거나 잠시 쉬는 중입니다.';
+    let why = '모든 키가 오늘 ' + called + ' 한도를 다 썼거나 잠시 쉬는 중입니다.';
     // 거절되면 다른 키로 두 번까지만 더 보냅니다.
     for (const key of keys.slice(0, 3)) {
       tallyWhy('name', 1);
@@ -308,13 +320,13 @@ ${mine.value}
       const t = await r.text();
       if (r.ok) {
         const c = JSON.parse(t).candidates?.[0], out = (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-        if (!out) throw new Error('Helium이 답을 주지 않았습니다. (' + (c?.finishReason || '차단됨') + ')');
+        if (!out) throw new Error(called + ' 모델이 답을 주지 않았습니다. (' + (c?.finishReason || '차단됨') + ')');
         return JSON.parse(out);
       }
       tallyWhy('name', -1);
       untally(key, model);
       const broken = refuse(key, model, r.status, t);
-      why = r.status === 429 ? '요청 한도를 넘었습니다.' : r.status > 499 ? 'Helium 서버가 붐빕니다. 잠시 뒤 다시 해 주세요.' : '요청이 거절됐습니다. (' + r.status + ')';
+      why = r.status === 429 ? '요청 한도를 넘었습니다.' : r.status > 499 ? called + ' 서버가 붐빕니다. 잠시 뒤 다시 해 주세요.' : '요청이 거절됐습니다. (' + r.status + ')';
       if (!broken && r.status < 500 && r.status !== 429) break;
     }
     throw new Error(why);
@@ -334,7 +346,7 @@ ${mine.value}
       const ja = eps.map(e => e.ja).join('\n'), ko = eps.map(e => e.ko).join('\n');
       // 답을 그대로 믿지 않고, 원문과 번역문에 실제로 나오는지 세어 확인합니다.
       const fix = x => {
-        // Helium이 루비를 빠뜨리고 답해도 원문에 루비가 있으면 되살립니다.
+        // 모델이 루비를 빠뜨리고 답해도 원문에 루비가 있으면 되살립니다.
         const source = x.source && !x.source.includes('《') && readings(ja, x.source)[0] || x.source;
         if (!source?.includes('《')) return x;
         // 읽기가 답에 함께 있는 것만 받아, 글자가 같은 다른 단어의 루비가 섞이지 않게 합니다.
@@ -501,7 +513,9 @@ ${mine.value}
     } catch (e) { alert('내보내지 못했습니다. ' + e.message); } finally { packBtn.disabled = false; text(packBtn, '앱으로 내보내기'); }
   });
   packBtn.className = 'ah-plain';
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, packBtn, power, el('small', 'ah-ver', '버전 1월 2일 00:57'));
+  // 지금 받는 편은 마저 끝내고 더 이어 가지 않게 합니다.
+  const endBtn = el('button', '', '', () => { closing = closing ? '' : 'on'; render(); });
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, packBtn, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 01:20'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
@@ -511,6 +525,7 @@ ${mine.value}
   const status = () => {
     if (!on) return '미리 번역 꺼짐';
     if (odd) return '⚠ 사이트 변경 확인';
+    if (closing === 'done' && !busy()) { const n = picks ? picks.done : at >= 0 ? snaps.length - at : 0; return n ? n + '편 준비됨 · 멈춤' : '멈춤'; }
     const slow = busy() && Date.now() - stallAt < 8e3, held = running().length > 0 && running().every(j => j.hold);
     if (picks && !stopped) {
       if (picks.over && (picks.done || !err)) return picks.done + '편 준비됨';
@@ -546,6 +561,8 @@ ${mine.value}
     text(endNext, want ? '불러오는 중…' : '다음 편');
     if (at >= 0) text(redoBtn, slot.value.trim() === snaps[at].url ? '이 편 다시 번역' : '번역 시작');
     text(power, on ? '미리 번역 끄기' : '미리 번역 켜기');
+    text(endBtn, closing ? '미리 번역 이어서 하기' : '번역 중인 편까지만 하고 멈추기');
+    endBtn.hidden = !on || !closing && !(busy() || running().length);
     navRow.hidden = at < 0;
     again.hidden = !on || !(err || noNext);
   };
@@ -659,8 +676,8 @@ ${mine.value}
     window.confirm = ask;
     if (at >= 0) slot.value = typed;
   };
-  const room = () => on && par > 1 && !want && running().length < cap && ahead.length < par * 3 &&
-    (picks ? !picks.over && pickAfter(ahead[ahead.length - 1] || live) : depth > 100 || snaps.length - at + ahead.length < depth) && ![...jobs.values()].some(j => j.fail);
+  const more1 = () => picks ? !picks.over && !!pickAfter(ahead[ahead.length - 1] || live) : noNext !== 'last' && (depth > 100 || snaps.length - at + ahead.length < depth);
+  const room = () => on && !closing && par > 1 && !want && running().length < cap && ahead.length < par * 3 && more1() && ![...jobs.values()].some(j => j.fail);
   // 다음 편들을 차례로 열어 번역 요청만 보내 두고, 받던 편으로 돌아옵니다.
   const scout = async () => {
     const t = scouting = {};
@@ -706,7 +723,7 @@ ${mine.value}
   const nextPick = () => {
     const url = pickAfter(live), rest = ahead[0] === url ? ahead.slice(1) : [];
     drop(live);
-    if (!url) { picks.over = true; render(); return; }
+    if (!url || closing && ahead[0] !== url) { picks.over = true; render(); return; }
     picks.out = out();
     go(url);
     ahead = rest;
@@ -889,7 +906,8 @@ ${mine.value}
   const start = (u, o) => {
     const j = { url: scoutUrl || live, parts: [], wake: [], end: false, fail: false, served: -1, key: '', at: Date.now(), lag: 0 };
     const asked = decodeURIComponent(u.match(/[?&]key=([^&]*)/)?.[1] || ''), model = u.match(/models\/([^:?]+)/)?.[1] || '', tried = new Set();
-    const why = asked && whyOf(j.url, paras(o.body).length);
+    j.n = paras(o.body).length;
+    const why = asked && whyOf(j.url, j.n);
     const sent = n => { tallyWhy(why, n); (n > 0 ? tally : untally)(j.key, model); if (n < 0 && why === 'ep') asks.delete(j.url); };
     let c, timer, kill, stall, dead = false, waits = 0;
     // 실제로 재 보니 첫 응답이 205초, 중간 멈춤이 179초 걸리고도 정상으로 끝난 요청이 있어 5분까지 기다립니다.
@@ -1134,25 +1152,35 @@ ${mine.value}
       nextPick();
       return;
     }
-    if (on && !picks && (at < 0 || depth > 100 || snaps.length - at < depth) && !oldOut && !b && !expecting && !err && !noNext && !stopped && !purging && /^https?:/.test(live) && finished() && !editing()) {
+    // 이미 요청을 보낸 편까지 모두 저장했으면 멈춥니다.
+    if (closing === 'on' && !b && !oldOut && !expecting && !purging && !running().length && (picks ? picks.over : !err && !stale.has(live) && !ahead.length && finished())) { closing = 'done'; render(); return; }
+    if (on && !picks && (!closing || ahead.length) && (at < 0 || depth > 100 || snaps.length - at < depth) && !oldOut && !b && !expecting && !err && !noNext && !stopped && !purging && /^https?:/.test(live) && finished() && !editing()) {
       expecting = true;
       askedAt = Date.now();
       nextBtn.click();
     }
-    if ((at >= 0 || picks) && b && !oldOut && !expecting && !err && !purging && Date.now() > scoutAt && liveJob && !liveJob.end && !editing() && room()) scout();
+    if ((at >= 0 || picks || solo) && b && !oldOut && !expecting && !err && !purging && Date.now() > scoutAt && liveJob && !liveJob.end && !editing() && room()) scout();
     wake(on && (b || running().length > 0));
     render();
   };
   // 화면을 오래 건드리지 않거나 탭이 뒤로 가면 브라우저가 페이지의 타이머를 1분에 한 번까지 늦춥니다.
   // 워커의 타이머는 덜 늦춰지므로 워커가 깨워 주게 하고, 워커를 쓸 수 없으면 보통 타이머를 씁니다.
-  let tickAt = 0;
+  // 할 일이 없으면 워커를 멈추고 1초에 한 번만 살핍니다. 번역이 시작되면 바로 원래대로 돌아옵니다.
+  let tickAt = 0, lastWork = Date.now(), pace = -1, alarm = null;
+  const active = () => busy() || running().length > 0 || scouting || purging || expecting || want || sleepers.length > 0 || on && (!!err || noNext === 'error');
+  const setPace = ms => { if (pace !== ms) { pace = ms; alarm?.postMessage(ms); } };
   const beat = () => {
+    const now = Date.now();
+    if (active()) lastWork = now;
+    const idle = now - lastWork > 10e3;
+    setPace(idle ? 0 : sleepers.length ? 100 : 300);
     sleepers.splice(0).forEach(f => f());
-    if (Date.now() - tickAt < 290) return;
-    tickAt = Date.now();
+    if (now - tickAt < (idle ? 950 : 290)) return;
+    tickAt = now;
     try { tick(); } catch (e) { odd = e.message; text(pill, status()); }
   };
-  try { new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),100)']))).onmessage = beat; } catch {}
+  try { alarm = new Worker(URL.createObjectURL(new Blob(['let t;onmessage=e=>{clearInterval(t);if(e.data)t=setInterval(()=>postMessage(0),e.data)}']))); alarm.onmessage = beat; } catch {}
+  document.addEventListener('click', () => { lastWork = Date.now(); }, true);
   setInterval(beat, 300);
   db('episode', 'readonly', s => s.count()).catch(() => { odd = '저장소를 열 수 없음'; });
 
@@ -1163,6 +1191,7 @@ ${mine.value}
       reset(many > 0, side);
       trail = on && !!follow;
       if (on) setDepth(many);
+      solo = on;
       go(url);
     },
     // 앱에서 읽는 사람이 다른 편으로 옮기면, 받던 번역은 그대로 두고 미리 번역할 범위만 따라 옮깁니다.
@@ -1170,7 +1199,8 @@ ${mine.value}
     trail: () => trail,
     failed: () => err ? live : '',
     follow: (url, many) => {
-      if (!on || !trail) return 'go';
+      if (!on || !trail || closing === 'done') return 'go';
+      closing = '';
       if (many !== depth) setDepth(many);
       if (at >= 0 ? snaps[at].url === url : live === url) return 'here';
       const i = snaps.findIndex(s => s.url === url);
@@ -1200,6 +1230,21 @@ ${mine.value}
       go(picks.list[0]);
     },
     picks: () => picks && { total: picks.list.length, done: picks.done, lost: picks.lost, run: picks.over || err ? [] : [...new Set([live, ...running().map(j => j.url)])], todo: picks.over ? [] : picks.list.slice(picks.list.indexOf(live)) },
+    // 새 편은 더 시작하지 않고, 이미 요청을 보낸 편까지만 끝내고 멈춥니다. false를 주면 취소하고 계속합니다.
+    finish: yes => { if (!on) return; if (yes === false) closing = ''; else if (closing !== 'done') closing = 'on'; render(); },
+    // 지금 받는 편들과 진행률, 고른 수만큼 동시에 받지 못하는 까닭을 알려 줍니다.
+    side: () => {
+      const urls = [...new Set([live, ...ahead, ...running().map(j => j.url)])].filter(u => /^https?:/.test(u)), list = [];
+      for (const url of urls) {
+        const j = [...jobs.values()].filter(j => j.url === url).pop();
+        if (!j) { if (url === live && on && (busy() || oldOut || scouting) && !finished()) list.push({ url, s: 'open' }); continue; }
+        list.push({ url, s: j.fail ? 'fail' : j.end ? 'got' : j.hold ? 'hold' : j.parts.length ? 'run' : 'ask', pct: percent(j) });
+      }
+      const n = running().length, r = list.filter(x => x.s !== 'got').length;
+      const why = !on || closing === 'done' || !r || n >= par ? '' : closing ? '' : err ? failText() : running().some(j => j.hold) ? '분당 한도가 풀리기를 기다립니다' : list.some(x => x.s === 'fail') ? '막힌 화를 먼저 다시 시도합니다'
+        : n >= cap && cap < par ? '구글 응답이 느려 잠시 ' + cap + '화로 줄였습니다' : !more1() ? '더 시작할 화가 없습니다' : ahead.length >= par * 3 ? '받아 둔 화부터 저장합니다' : scoutAt - Date.now() > 5e3 ? '다음 화를 열지 못해 곧 다시 합니다' : '다음 화를 여는 중입니다';
+      return { par, n, closing, first: solo && at < 0 && !picks && list.some(x => x.url === live && x.s !== 'open'), list, why };
+    },
     // 받던 번역을 버리고 멈춥니다. navs를 먼저 올려야 덜 된 번역이 완성본으로 저장되지 않습니다.
     stop: () => {
       navs++;
@@ -1212,12 +1257,25 @@ ${mine.value}
       render();
     }
   };
+  // 그 편의 문단 중 몇 %를 받았는지 셉니다. 새로 온 조각만 읽습니다.
+  const percent = j => {
+    if (!j.n) return 0;
+    j.dec ||= new TextDecoder();
+    for (j.read ||= 0; j.read < j.parts.length; j.read++) {
+      const t = (j.tail || '') + j.dec.decode(j.parts[j.read], { stream: true }), m = [...t.matchAll(/(?:<|\\u003c)p id=/g)], last = m[m.length - 1];
+      j.got = (j.got || 0) + m.length;
+      j.tail = t.slice(Math.max(last ? last.index + last[0].length : 0, t.length - 12));
+    }
+    const all = Math.max(j.n, asks.get(j.url)?.n || 0);
+    return j.end && !j.fail ? 100 : Math.min(99, Math.round((all - j.n + (j.got || 0)) / all * 100));
+  };
   const reset = (run, side) => {
     drop();
     stale.clear();
     misses.clear();
     picks = null;
-    drained = trail = false;
+    drained = trail = solo = false;
+    closing = '';
     redoing = odd = triedUrl = scoutUrl = '';
     tries = errAt = scoutAt = 0;
     on = run;
