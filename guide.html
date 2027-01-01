@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>다음 편 미리 번역 사용법</title>
+<meta name="description" content="콜로모 번역기에서 읽는 동안 다음 편을 미리 번역해 두는 북마클릿의 사용법과 설치 방법">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f7f2,#121611);--ink:light-dark(#10240f,#e9f0e6);--top:light-dark(#add8a8,#234a22);--line:light-dark(#b9cbb5,#3d5a3b);--btn:light-dark(#163d15,#c9eec4);--btnink:light-dark(#fff,#10240f)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 Pretendard,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+a{color:inherit;text-underline-offset:3px}
+header{background:var(--top)}
+header,main>section{padding:clamp(36px,7vw,72px) max(5vw,20px)}
+main>section+section{border-top:1px solid var(--line)}
+.in{max-width:60rem;margin-inline:auto}
+.two{display:grid;gap:28px clamp(32px,7vw,88px);align-items:center}
+@media(min-width:720px){.two{grid-template-columns:1fr 300px}}
+h1{font-size:clamp(36px,8vw,56px);line-height:1.12;letter-spacing:-.03em;margin:0 0 1rem}
+h2{font-size:clamp(25px,5vw,32px);line-height:1.25;letter-spacing:-.02em;margin:0 0 .75rem}
+h3{font-size:18px;margin:1.75rem 0 .4rem}
+p{margin:0 0 1rem;max-width:36rem}
+ol,ul{padding-left:1.35rem;margin:0 0 1rem;max-width:36rem}li{margin:.45rem 0}
+dl{margin:0;max-width:36rem}dt{font-weight:700;margin-top:1rem}dd{margin:.1rem 0 0}
+img{display:block;width:100%;max-width:300px;height:auto;margin-inline:auto;border:1px solid var(--line);border-radius:18px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 1.4rem;border:0;border-radius:8px;background:var(--btn);color:var(--btnink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+#copy{width:100%;max-width:36rem}
+:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+summary{min-height:44px;padding-block:.5rem;cursor:pointer}
+textarea{width:100%;max-width:36rem;height:9rem;font:13px/1.4 monospace;word-break:break-all;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:.75rem}
+.pc{display:none}
+@media(hover:hover) and (pointer:fine){.pc{display:block}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body>
+<header><div class="in two">
+<div>
+<h1>다음 편<br>미리 번역</h1>
+<p>콜로모 번역기에서 지금 편을 읽는 동안 다음 편을 번역해 둡니다. 다 읽고 넘기면 기다리지 않고 이어서 읽을 수 있습니다.</p>
+<a class="btn" href="#install">처음이면 설치하기</a>
+</div>
+<img src="img/read.webp" width="780" height="1560" alt="번역된 소설 화면. 오른쪽 아래에 ‘3편 준비됨’ 표시가 있다.">
+</div></header>
+<main>
+<section><div class="in">
+<h2>시작하기</h2>
+<ol><li>콜로모에서 읽을 소설을 엽니다.</li><li>주소창에 <b>미리번역</b>을 입력하고, 목록에 나온 북마크를 누릅니다.</li><li>오른쪽 아래에 <b>“1편 준비됨”</b>이 나오면 다음 편이 준비된 것입니다.</li></ol>
+<p>새로고침하거나 탭을 새로 열면 북마크를 다시 눌러 주세요. 번역이 끝난 편은 그대로 남아 있습니다.</p>
+</div></section>
+<section id="panel"><div class="in two">
+<div>
+<h2>‘준비됨’을 누르면 설정이 열립니다</h2>
+<dl>
+<dt>미리 번역할 편 수</dt><dd>1편부터 100편까지, 또는 최신화까지 고릅니다. 안 읽을 편까지 번역하면 그만큼 하루 요청 한도를 쓰니 읽을 만큼만 고르세요.</dd>
+<dt>동시에 번역할 편 수</dt><dd>API 키가 2개 이상일 때 나옵니다. 서버가 느리면 알아서 줄었다가, 빨라지면 고른 수까지 다시 늘어납니다.</dd>
+<dt>미리 번역 끄기</dt><dd>콜로모의 다운로드 버튼을 쓸 때는 먼저 꺼 주세요.</dd>
+</dl>
+</div>
+<img loading="lazy" src="img/panel.webp" width="780" height="1560" alt="설정 창. 이전 편과 다음 편, 미리 번역할 편 수, 동시에 번역할 편 수, 작품 노트, 오늘 보낸 요청, 사용법 보기, 미리 번역 끄기가 있다.">
+</div></section>
+<section id="names"><div class="in two">
+<div>
+<h2>이름이 편마다 다르게 나올 때</h2>
+<ol><li>몇 편 번역한 뒤 <b>작품 노트 · 이름 검사</b>를 누릅니다.</li><li><b>이름 검사</b>를 누르면 Helium이 번역된 편을 최대 10편 읽고, ‘리제트’와 ‘리젯’처럼 갈린 이름을 찾아 줍니다.</li><li>쓸 이름을 고르고, 마음에 안 들면 고쳐 적은 뒤 <b>고른 이름을 노트에 넣기</b>를 누릅니다.</li></ol>
+<p>다음 번역부터 그 이름으로 나옵니다. 이미 번역한 편은 <b>이 편 다시 번역</b>을 눌러야 바뀝니다.</p>
+<p>노트는 작품마다 따로 저장됩니다. 루비가 달린 이름은 <b>글자《읽기》</b>로 적으면 둘 다 살아납니다.</p>
+<p>검사 한 번에 Helium 요청을 1번 씁니다. 거절되면 다른 키로 최대 3번까지 보냅니다.</p>
+</div>
+<img loading="lazy" src="img/names.webp" width="780" height="1560" alt="이름 검사 결과. 리제트 4번, 리젯 4번으로 갈렸다고 나오고 통일할 이름을 고를 수 있다.">
+</div></section>
+<section id="usage"><div class="in two">
+<div>
+<h2>오늘 요청을 얼마나 썼는지 보기</h2>
+<p>칸 하나가 API 키 하나입니다. 작은 숫자는 키 번호, 큰 숫자는 오늘 보낸 횟수입니다. 쓸수록 초록색이 차오르고, 하루 한도를 다 쓴 키는 빨간색이 됩니다.</p>
+<p>모델마다 한도가 따로라서, 위의 모델 이름을 누르면 그 모델의 횟수로 바뀝니다.</p>
+<p>칸은 하루 20번을 가득 찬 것으로 그립니다. 이 기능이 보낸 요청만 세므로 실제로는 더 썼을 수 있습니다.</p>
+</div>
+<img loading="lazy" src="img/usage.webp" width="428" height="435" alt="오늘 보낸 요청 88번. 키 10개가 한 줄에 5개씩 칸으로 나온다.">
+</div></section>
+<section id="help"><div class="in">
+<h2>잘 안 될 때</h2>
+<dl>
+<dt>번역이 실패했다고 나와요</dt><dd>최대 3번까지 자동으로 다시 시도합니다. 그래도 안 되면 설정 창의 <b>다시 시도</b>를 누르세요.</dd>
+<dt>번역이 오래 걸려요</dt><dd>번역 서버가 느리면 한 편에 몇 분씩 걸리기도 합니다. 5분 동안 아무 응답이 없으면 다른 키로 넘어갑니다.</dd>
+<dt>다른 앱에 다녀오니 멈춰 있어요</dt><dd>휴대폰이 뒤에 있는 탭을 멈출 수 있습니다. 번역 중에는 화면을 켜 두세요.</dd>
+<dt>“⚠ 사이트 변경 확인”이 나와요</dt><dd>콜로모가 업데이트되어 이 기능이 맞지 않게 된 것일 수 있습니다.</dd>
+<dt>API 키는 안전한가요?</dt><dd>콜로모에 저장된 키로 번역을 요청하며, 키는 번역 서버로만 보냅니다. <a href="ahead.js">코드 보기</a></dd>
+</dl>
+</div></section>
+<section id="install"><div class="in">
+<h2>설치하기</h2>
+<p>북마크로 한 번만 등록하면 됩니다. 누를 때마다 최신 버전을 불러오므로 업데이트할 때 다시 할 일이 없습니다.</p>
+<button id="copy" class="btn" type="button" aria-live="polite">북마크 코드 복사</button>
+<details id="manual"><summary>복사가 안 되면 직접 선택하기</summary><textarea id="code" readonly spellcheck="false" aria-label="북마크 코드"></textarea></details>
+<h3>안드로이드 크롬</h3>
+<ol><li>위에서 코드를 복사하고, 아무 페이지나 북마크에 추가합니다.</li><li>북마크 목록에서 그 북마크의 <b>수정</b>을 엽니다.</li><li>이름을 <b>미리번역</b>으로 바꿉니다.</li><li>URL을 모두 지우고 복사한 코드를 붙여 넣습니다. 이 페이지의 주소를 넣으면 작동하지 않습니다.</li><li>URL이 <b>javascript:</b>로 시작하는지 확인합니다. 빠졌으면 맨 앞에 직접 입력합니다.</li></ol>
+<p>실행할 때는 북마크 목록에서 누르지 말고, 콜로모 페이지의 <b>주소창에 이름을 입력해서</b> 누르세요.</p>
+<h3>아이폰 사파리</h3>
+<ol><li>위에서 코드를 복사하고, 아무 페이지나 책갈피에 추가합니다.</li><li>책갈피 목록에서 <b>편집</b>을 누르고 그 책갈피를 엽니다.</li><li>이름을 <b>미리번역</b>으로 바꾸고, 주소를 지운 뒤 코드를 붙여 넣습니다.</li><li>콜로모 페이지를 연 상태에서 책갈피 목록의 <b>미리번역</b>을 누릅니다.</li></ol>
+<div class="pc"><h3>PC</h3>
+<p>아래 버튼을 북마크바로 끌어다 놓고, 콜로모 페이지에서 누르세요.</p>
+<a class="btn" id="drag" href="#install">미리번역</a></div>
+</div></section>
+</main>
+<script>{
+const loader={{LOADER}};
+const b=document.getElementById('copy'),c=document.getElementById('code'),m=document.getElementById('manual'),d=document.getElementById('drag');
+d.addEventListener('click',e=>{e.preventDefault();d.textContent='누르지 말고 북마크바로 끌어다 놓으세요';setTimeout(()=>{d.textContent='미리번역'},3000)});
+if(/^http/.test(location.protocol)){c.value='javascript:'+loader.replace('URL',new URL('ahead.js',location.href).href).replace(/ /g,'%20');d.href=c.value;}
+else{b.disabled=true;b.textContent='인터넷 주소로 열어 주세요';}
+b.addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(c.value);b.textContent='복사했습니다';}
+  catch{m.open=true;c.focus();c.select();b.textContent='아래 코드를 길게 눌러 복사하세요';}
+  setTimeout(()=>{b.textContent='북마크 코드 복사'},4000);
+});
+}</script></body></html>

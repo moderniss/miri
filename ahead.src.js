@@ -428,7 +428,9 @@ ${mine.value}
   more.ariaLabel = '한 편 늘리기';
   const power = el('button', '', '', () => toggle());
   power.className = 'ah-plain';
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, power);
+  const guide = el('button', '', '사용법 보기', () => open('https://moderniss.github.io/miri/', '_blank', 'noopener'));
+  guide.className = 'ah-plain';
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, power);
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
