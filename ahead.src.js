@@ -46,7 +46,9 @@
   // closing: 'on'이면 이미 요청을 보낸 편까지만 끝내는 중, 'done'이면 다 끝내고 멈춤. solo: 앱이 시작해 첫 편을 화면으로 읽는 사람이 없음.
   let closing = '', solo = false;
   const pickAfter = url => picks.list[picks.list.indexOf(url) + 1];
-  const slower = () => { if (Date.now() - slowAt > 60e3) { slowAt = Date.now(); cap = Math.max(1, cap >> 1); } };
+  // steady: 느려져도 줄이지 않기를 고른 상태
+  let steady = localStorage.getItem('ah-steady') === '1';
+  const slower = () => { if (steady) return; if (Date.now() - slowAt > 60e3) { slowAt = Date.now(); cap = Math.max(1, cap >> 1); } };
   const running = () => [...jobs.values()].filter(j => !j.end);
   const keyList = () => {
     try { return [...new Set(JSON.parse(localStorage.getItem('settings')).ai.apiKeyss.split('\n').map(k => k.trim()).filter(k => /^(AIzaSy|AQ)/.test(k)))]; } catch { return []; }
@@ -58,6 +60,8 @@
   // 하루 한도는 미국 태평양 시간 자정에 초기화됩니다. 키는 저장하지 않고, 구별용 짧은 값만 남깁니다.
   const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
   const mark = key => { let h = 5381; for (const c of key) h = (h * 33 ^ c.charCodeAt()) >>> 0; return h.toString(36); };
+  // 같은 모델을 다르게 적은 이름(models/…, 대문자, 뒤에 붙은 말)을 하나로 셉니다.
+  const canon = m => { const s = decodeURIComponent(m).toLowerCase().replace(/^.*\//, ''); return /helium/.test(s) ? 'gemini-helium' : /hydrogen/.test(s) ? 'gemini-4-hydrogen' : s; };
   const usage = () => { const u = load('ah-use'); return u.day === today() ? u : { day: today(), sent: {}, full: {}, track: 1 }; };
   const tally = (key, model) => { const u = usage(), m = u.sent[mark(key)] ??= {}; m[model] = (m[model] || 0) + 1; save('ah-use', u); const now = Date.now(); recent.set(model + key, [...(recent.get(model + key) || []).filter(t => now - t < 60e3), now]); };
   // 구글이 처리하지 않고 거절했거나 연결되지 않은 요청은 하루 한도에 들지 않으므로 도로 뺍니다.
@@ -186,6 +190,11 @@
 .ah-name input[type=checkbox]{all:revert;width:24px;height:24px;margin:0;accent-color:#3c7a37}
 .ah-name label{display:block;min-height:32px;line-height:32px;font-size:16px}
 .ah-name input[type=text],.ah-name small{grid-column:2}
+#ah-panel .ah-tick{display:flex;align-items:center;gap:.5rem;min-height:40px}
+#ah-panel .ah-tick input{all:revert;flex:none;width:22px;height:22px;margin:0;accent-color:#3c7a37}
+#ah-panel .ah-tick small{display:block;font-size:12px;opacity:.7}
+#ah-pack{display:grid;gap:.375rem}
+#ah-pack>div:first-child{max-height:14rem;overflow-y:auto}
 #ah-ver{text-align:center;font-size:12px;opacity:.7}
 #ah-use summary{min-height:36px;padding:.5rem 0;cursor:pointer}
 #ah-use summary{display:flex;justify-content:space-between;align-items:center;gap:.5rem;list-style:none}
@@ -202,7 +211,7 @@
 #ah-use li small{position:absolute;top:3px;left:4px;font-size:9px;line-height:1;opacity:.7}
 #ah-use li b{position:absolute;inset:auto 0 5px;font-weight:600}
 #ah-use b{font-variant-numeric:tabular-nums}
-#ah-use .ah-full{--c:#d2502a}
+#ah-use .ah-full{--c:#d2502a;box-shadow:inset 0 0 0 2px var(--c)}
 #ah-use .ah-none b{opacity:.45}
 #ah-use p{margin:0;text-indent:0;font-size:12px;line-height:1.4;opacity:.75}
 #ah-panel{max-height:calc(100vh - 5.5rem);max-height:calc(100dvh - 5.5rem);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
@@ -235,7 +244,7 @@
   const checkBtn = el('button', '', '이름 검사 (요청 1번)', () => check()), putBtn = el('button', '', '고른 이름을 노트에 넣기', () => putNames());
   const allBtn = el('button', '', '모두 고르기', () => found.querySelectorAll('[type=checkbox]').forEach(c => { if (c.closest('details').open) c.checked = true; }));
   // 이름 검사에 쓸 모델. 고르지 않으면 번역 모델을 따르고, 번역 모델이 자동이면 Helium을 씁니다.
-  const NAMERS = [['', '번역 모델과 같게'], ['gemini-helium', '4 Helium'], ['gemini-4-hydrogen', '4 Hydrogen'], ['gemini-3.8-flash', '3.8 플래시'], ['gemini-3-flash-preview', '3.0 플래시'], ['gemini-3.5-flash-lite', '3.5 플래시 라이트'], ['gemini-3.1-flash-lite', '3.1 플래시 라이트']];
+  const NAMERS = [['', '번역 모델과 같게'], ['gemini-helium', 'Helium'], ['gemini-4-hydrogen', '4 Hydrogen'], ['gemini-3.8-flash', '3.8 플래시'], ['gemini-3-flash-preview', '3.0 플래시'], ['gemini-3.5-flash-lite', '3.5 플래시 라이트'], ['gemini-3.1-flash-lite', '3.1 플래시 라이트']];
   const nameModel = () => localStorage.getItem('ah-namemodel') || $('#model')?.value.replace(/\u200b/g, '').trim() || 'gemini-helium';
   const namer = el('select'), namerBox = el('label', '', '이름 검사 모델 ');
   NAMERS.forEach(m => { const o = el('option', '', m[1]); o.value = m[0]; namer.append(o); });
@@ -510,17 +519,22 @@ ${noteOf(url)}
   const perDay = 20;
   let useDrawn = '', useModel = '';
   const showUse = () => {
-    const u = usage(), ids = keyList().map(mark), sums = {};
+    const u = usage(), ids = keyList().map(mark), sums = {}, counts = {}, fulls = {}, day = spentToday();
     for (const id of ids) {
-      for (const m in u.sent[id]) sums[m] = (sums[m] || 0) + u.sent[id][m];
-      for (const k in u.full) if (k.startsWith(id + 'gemini')) sums[k.slice(id.length)] ??= 0;
+      const c = counts[id] = {}, f = fulls[id] = new Set();
+      for (const m in u.sent[id]) c[canon(m)] = (c[canon(m)] || 0) + u.sent[id][m];
+      // 아직 답이 오지 않은 요청은 거절될 수 있으므로 칸에 채우지 않습니다.
+      for (const j of running()) if (j.out && !j.parts.length && mark(j.key) === id && c[canon(j.model)]) c[canon(j.model)]--;
+      for (const k in u.full) if (k.startsWith(id + 'gemini') || k.startsWith(id + 'models')) f.add(canon(k.slice(id.length)));
+      for (const m in c) sums[m] = (sums[m] || 0) + c[m];
+      for (const m of f) sums[m] ??= 0;
     }
     // 한도는 모델마다 따로라서 칸에는 한 모델만 보여 주고, 위의 모델 이름을 눌러 바꿉니다.
     const models = Object.keys(sums).sort((a, b) => sums[b] - sums[a]), now = models.includes(useModel) ? useModel : models[0];
-    const sig = JSON.stringify([ids, u, now]);
+    const sig = JSON.stringify([ids, u, now, counts, day]);
     if (sig === useDrawn) return;
     useDrawn = sig;
-    useSum.replaceChildren(el('span', '', '오늘 보낸 요청'), el('b', '', models.reduce((t, m) => t + sums[m], 0) + '번'));
+    useSum.replaceChildren(el('span', '', '오늘 보낸 요청'), el('b', '', day.total + '번'));
     const west = +new Date().toLocaleString('en', { timeZone: 'America/Los_Angeles', timeZoneName: 'shortOffset' }).match(/GMT([+-]\d+)/)[1];
     const hour = (((-west * 60 - new Date().getTimezoneOffset()) / 60) % 24 + 24) % 24;
     const tabs = el('nav'), grid = el('ol');
@@ -532,21 +546,21 @@ ${noteOf(url)}
     let over = 0;
     const counted = Object.values(u.how || {}).reduce((a, b) => a + b, 0);
     grid.append(...ids.map((id, i) => {
-      const n = u.sent[id]?.[now] || 0, full = !!u.full[id + now], c = el('li');
+      const n = counts[id][now] || 0, full = fulls[id].has(now), c = el('li');
       over += full;
       c.className = full ? 'ah-full' : n ? '' : 'ah-none';
-      c.style.setProperty('--n', (full ? 100 : Math.min(100, n / perDay * 100)) + '%');
+      c.style.setProperty('--n', Math.min(100, n / perDay * 100) + '%');
       c.title = i + 1 + '번 키: ' + n + '번' + (full ? ' (한도 끝)' : '');
       c.ariaLabel = c.title;
       c.append(el('small', '', i + 1 + ''), el('b', '', n + ''));
       return c;
     }));
-    const day = spentToday(), split = el('div');
+    const split = el('div');
     split.className = 'ah-split';
     split.append(...[['성공', day.good], ...(day.wait ? [['진행 중', day.wait]] : []), ['낭비', day.lost], ['거절', day.no]].map(([t, n]) => { const s = el('span', '', t + ' '); s.append(el('b', '', n + '')); return s; }));
     useList.replaceChildren(split, ...(day.why ? [el('small', '', '낭비: ' + day.why + (day.late ? ' (업데이트한 뒤부터)' : ''))] : []), ...(models.length ? [tabs] : []), grid,
-      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 칸 ' + over + '개는 한도 끝' : '') + ' · 매일 ' + hour + '시 초기화 · 거절된 요청은 한도에 안 듦'),
-      u.how && el('p', '', (counted < models.reduce((t, m) => t + sums[m], 0) ? '업데이트한 뒤: ' : '') + ['번역 ' + (u.how.ep || 0) + '편', u.how.left && '남은 문단 다시 요청 ' + u.how.left + '번', u.how.again && '실패 뒤 다시 요청 ' + u.how.again + '번', u.how.name && '이름 검사 ' + u.how.name + '번'].filter(Boolean).join(' · ')));
+      el('p', '', '작은 숫자는 키 번호' + (over ? ' · 빨간 테두리 ' + over + '개는 구글이 오늘 한도가 끝났다고 한 키' : '') + ' · 매일 ' + hour + '시 초기화 · 거절된 요청은 한도에 안 듦'),
+      u.how && el('p', '', (counted < day.total ? '업데이트한 뒤: ' : '') + ['번역 ' + (u.how.ep || 0) + '편', u.how.left && '남은 문단 다시 요청 ' + u.how.left + '번', u.how.again && '실패 뒤 다시 요청 ' + u.how.again + '번', u.how.name && '이름 검사 ' + u.how.name + '번'].filter(Boolean).join(' · ')));
   };
   const again = el('button', '', '다시 시도', () => retry());
   const count = el('select', 'ah-count'), label = el('label', '', '미리 번역할 편 수');
@@ -569,13 +583,26 @@ ${noteOf(url)}
     if (depth < par) setDepth(par);
     render();
   });
+  const steadyBox = el('input'), steadyRow = el('label', '', '');
+  steadyBox.type = 'checkbox';
+  steadyBox.checked = steady;
+  steadyRow.className = 'ah-tick';
+  steadyRow.append(steadyBox, '느려져도 줄이지 않기');
+  const setSteady = v => {
+    steady = steadyBox.checked = !!v;
+    localStorage.setItem('ah-steady', steady ? '1' : '');
+    if (steady) cap = par;
+    render();
+    setTimeout(kick, 0);
+  };
+  steadyBox.addEventListener('change', () => setSteady(steadyBox.checked));
   const fillPar = () => {
     const most = Math.max(1, keyList().length);
     par = Math.min(par, most);
     cap = Math.min(cap, par);
     parCount.replaceChildren(...Array.from({ length: most }, (_, i) => new Option(i + 1 + '편', i + 1)));
     parCount.value = par;
-    parRow.hidden = parLabel.hidden = most < 2;
+    parRow.hidden = parLabel.hidden = steadyRow.hidden = most < 2;
   };
   fillPar();
   const less = el('button', '', '−', () => setDepth(depth - 1)), more = el('button', '', '+', () => setDepth(depth + 1));
@@ -585,31 +612,67 @@ ${noteOf(url)}
   power.className = 'ah-plain';
   const guide = el('button', '', '사용법 보기', () => open('https://moderniss.github.io/miri/', '_blank', 'noopener'));
   guide.className = 'ah-plain';
-  // 저장된 번역을 모두 파일 하나로 받아 안드로이드 앱에서 가져옵니다. API 키와 설정은 넣지 않습니다.
+  // 고른 작품의 번역만 파일 하나로 받아 안드로이드 앱에서 가져옵니다. API 키와 설정은 넣지 않습니다.
+  const packBox = el('div', 'ah-pack');
+  packBox.hidden = true;
+  const head1 = t => (t || '').slice(0, 5000).match(/<h1[^>]*>([^]*?)<\/h1>/)?.[1].replace(/<[^>]*>/g, '').trim() || '';
   const packBtn = el('button', '', '앱으로 내보내기', async () => {
+    if (!packBox.hidden) { packBox.hidden = true; return; }
     packBtn.disabled = true;
     try {
-      const keys = (await db('translation', 'readonly', s => s.getAllKeys())).filter(k => /^https?:/.test(k));
-      let file = new Blob([JSON.stringify({ miri: 1, notes: load('ah-notes') }) + '\n']), rows = [], n = 0;
-      for (const [i, url] of keys.entries()) {
-        const ko = await read('translation', url), e = await read('episode', url) || {};
-        if (typeof ko === 'string' && ko) { rows.push(JSON.stringify({ url, ko, ja: await read('original', url), prev: e.prev, next: e.next }) + '\n'); n++; }
-        if (rows.length > 49 || i === keys.length - 1) { file = new Blob([file, ...rows]); rows = []; text(packBtn, '모으는 중… ' + (i + 1) + '/' + keys.length); }
+      const keys = (await db('translation', 'readonly', s => s.getAllKeys())).filter(k => /^https?:/.test(k)), works = new Map();
+      if (!keys.length) { alert('저장된 번역이 없습니다.'); return; }
+      for (const k of keys) { const w = workOf(k) || new URL(k).hostname; if (!works.has(w)) works.set(w, []); works.get(w).push(k); }
+      const here = workOf(shown()), all = [...works].sort((a, b) => (b[0] === here) - (a[0] === here) || b[1].length - a[1].length), list = el('div'), on = new Set(works.has(here) ? [here] : []);
+      const allBtn1 = el('button', '', '모두 고르기', () => { const full = on.size === all.length; on.clear(); if (!full) all.forEach(x => on.add(x[0])); list.querySelectorAll('input').forEach((c, i) => { c.checked = on.has(all[i][0]); }); tell(); });
+      const goBtn = el('button', '', '', async () => {
+        goBtn.disabled = allBtn1.disabled = true;
+        try { await packUp(all.filter(x => on.has(x[0])), names, t => text(goBtn, t)); packBox.hidden = true; } catch (e) { alert('내보내지 못했습니다. ' + e.message); } finally { allBtn1.disabled = false; tell(); }
+      });
+      const tell = () => { goBtn.disabled = !on.size; text(goBtn, on.size ? on.size + '개 작품 내보내기' : '작품을 고르세요'); text(allBtn1, on.size === all.length ? '모두 풀기' : '모두 고르기'); };
+      const names = new Map();
+      for (const [w, urls] of all) {
+        let t = '';
+        for (const u of urls.slice(0, 3)) if (!t) t = head1(await read('translation', u));
+        names.set(w, t || head1(await read('original', urls[0])) || w);
       }
-      if (!n) { alert('저장된 번역이 없습니다.'); return; }
-      const a = el('a');
-      a.href = URL.createObjectURL(file);
-      a.download = '미리번역-' + new Date().toLocaleDateString('en-CA') + '.json';
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
-    } catch (e) { alert('내보내지 못했습니다. ' + e.message); } finally { packBtn.disabled = false; text(packBtn, '앱으로 내보내기'); }
+      list.append(...all.map(([w, urls]) => {
+        const l = el('label'), c = el('input'), t = el('span', '', names.get(w));
+        l.className = 'ah-tick';
+        c.type = 'checkbox';
+        c.checked = on.has(w);
+        c.addEventListener('change', () => { if (c.checked) on.add(w); else on.delete(w); tell(); });
+        t.append(el('small', '', urls.length + '편'));
+        l.append(c, t);
+        return l;
+      }));
+      allBtn1.className = 'ah-plain';
+      packBox.replaceChildren(list, ...(all.length > 1 ? [allBtn1] : []), goBtn);
+      tell();
+      packBox.hidden = false;
+      goBtn.scrollIntoView({ block: 'nearest' });
+    } catch (e) { alert('저장된 번역을 읽지 못했습니다. ' + e.message); } finally { packBtn.disabled = false; }
   });
+  const packUp = async (works, names, say) => {
+    const keys = works.flatMap(x => x[1]), notes = load('ah-notes'), mine1 = new Set(keys.map(workOf));
+    let file = new Blob([JSON.stringify({ miri: 1, notes: Object.fromEntries(Object.entries(notes).filter(([w]) => mine1.has(w))) }) + '\n']), rows = [];
+    for (const [i, url] of keys.entries()) {
+      const ko = await read('translation', url), e = await read('episode', url) || {};
+      if (typeof ko === 'string' && ko) rows.push(JSON.stringify({ url, ko, ja: await read('original', url), prev: e.prev, next: e.next }) + '\n');
+      if (rows.length > 49 || i === keys.length - 1) { file = new Blob([file, ...rows]); rows = []; say('모으는 중… ' + (i + 1) + '/' + keys.length); }
+    }
+    const a = el('a');
+    a.href = URL.createObjectURL(file);
+    a.download = '미리번역-' + (works.length === 1 ? names.get(works[0][0]).replace(/[\\/:*?"<>|\n]/g, ' ').trim().slice(0, 40) + '-' : '') + new Date().toLocaleDateString('en-CA') + '.json';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+  };
   packBtn.className = 'ah-plain';
   // 지금 받는 편은 마저 끝내고 더 이어 가지 않게 합니다.
   const endBtn = el('button', '', '', () => { closing = closing ? '' : 'on'; render(); });
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, noteBtn, useBox, again, guide, packBtn, endBtn, power, el('small', 'ah-ver', '버전 {{VERSION}}'));
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 {{VERSION}}'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
@@ -1003,6 +1066,7 @@ ${noteOf(url)}
     const j = { url: scoutUrl || live, parts: [], wake: [], end: false, fail: false, served: -1, key: '', at: Date.now(), lag: 0 };
     const asked = decodeURIComponent(u.match(/[?&]key=([^&]*)/)?.[1] || ''), model = u.match(/models\/([^:?]+)/)?.[1] || '', tried = new Set();
     j.n = paras(o.body).length;
+    j.model = model;
     const why = asked && whyOf(j.url, j.n);
     const sent = n => { tallyWhy(why, n); (n > 0 ? tally : untally)(j.key, model); j.out = n > 0; if (n < 0) tallyLost('no'); if (n < 0 && why === 'ep') asks.delete(j.url); };
     let c, timer, kill, stall, dead = false, waits = 0;
@@ -1336,6 +1400,8 @@ ${noteOf(url)}
     // 새 편은 더 시작하지 않고, 이미 요청을 보낸 편까지만 끝내고 멈춥니다. false를 주면 취소하고 계속합니다.
     finish: yes => { if (!on) return; if (yes === false) closing = ''; else if (closing !== 'done') closing = 'on'; render(); },
     spent: spentToday,
+    // 응답이 느려도 동시에 보내는 수를 줄이지 않을지. 번역 중에 바꿔도 바로 적용됩니다.
+    steady: v => setSteady(v),
     // 지금 받는 편들과 진행률, 고른 수만큼 동시에 받지 못하는 까닭을 알려 줍니다.
     // 이름 검사. 지금 연 소설과 상관없이 주소로 작품을 정합니다.
     check: url => checking ? (checking === workOf(url) ? 'ok' : 'busy') : !workOf(url) ? 'none' : (check(url), 'ok'),
@@ -1353,7 +1419,7 @@ ${noteOf(url)}
       const n = running().length, r = list.filter(x => x.s !== 'got').length;
       const why = !on || closing === 'done' || !r || n >= par ? '' : closing ? '' : err ? failText() : running().some(j => j.hold) ? '분당 한도가 풀리기를 기다립니다' : list.some(x => x.s === 'fail') ? '막힌 화를 먼저 다시 시도합니다'
         : n >= cap && cap < par ? '구글 응답이 느려 잠시 ' + cap + '화로 줄였습니다' : !more1() ? '더 시작할 화가 없습니다' : ahead.length >= par * 3 ? '받아 둔 화부터 저장합니다' : scoutAt - Date.now() > 5e3 ? '다음 화를 열지 못해 곧 다시 합니다' : '다음 화를 여는 중입니다';
-      return { par, n, closing, first: solo && at < 0 && !picks && list.some(x => x.url === live && x.s !== 'open'), list, why };
+      return { par, n, steady, closing, first: solo && at < 0 && !picks && list.some(x => x.url === live && x.s !== 'open'), list, why };
     },
     // 받던 번역을 버리고 멈춥니다. navs를 먼저 올려야 덜 된 번역이 완성본으로 저장되지 않습니다.
     stop: () => {
