@@ -1166,7 +1166,7 @@ ${noteOf(url)}
     return j;
   };
   window.fetch = async (u, o) => {
-    if (!on || !/^https:\/\/(generativelanguage|aiplatform)\.googleapis|^https:\/\/api\.openai/.test(u)) return rawFetch(u, o);
+    if (!on || !/^https:\/\/(?:(?:generativelanguage|aiplatform)\.googleapis|api\.openai)\.com\//.test(u)) return rawFetch(u, o);
     const id = u.replace(/([?&]key=)[^&]*/, '') + o.body, run = navs, signal = o.signal;
     // 이미 끊긴 번역이 늦게 보내는 요청은 내보내지 않습니다. 같은 편을 새로 시작한 번역까지 끊기 때문입니다.
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');

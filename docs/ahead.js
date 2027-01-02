@@ -672,7 +672,7 @@ ${noteOf(url)}
   packBtn.className = 'ah-plain';
   // 지금 받는 편은 마저 끝내고 더 이어 가지 않게 합니다.
   const endBtn = el('button', '', '', () => { closing = closing ? '' : 'on'; render(); });
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 09:42'));
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 09:51'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
@@ -1166,7 +1166,7 @@ ${noteOf(url)}
     return j;
   };
   window.fetch = async (u, o) => {
-    if (!on || !/^https:\/\/(generativelanguage|aiplatform)\.googleapis|^https:\/\/api\.openai/.test(u)) return rawFetch(u, o);
+    if (!on || !/^https:\/\/(?:(?:generativelanguage|aiplatform)\.googleapis|api\.openai)\.com\//.test(u)) return rawFetch(u, o);
     const id = u.replace(/([?&]key=)[^&]*/, '') + o.body, run = navs, signal = o.signal;
     // 이미 끊긴 번역이 늦게 보내는 요청은 내보내지 않습니다. 같은 편을 새로 시작한 번역까지 끊기 때문입니다.
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
