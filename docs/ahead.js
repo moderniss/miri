@@ -140,6 +140,9 @@
   const workOf = url => {
     try {
       const u = new URL(url), p = u.pathname.split('/').filter(Boolean);
+      // 52shuku는 여러 소설이 한 폴더에 있어 소설마다 나눕니다. 예전 노트를 나눈 뒤에만(splitNotes) 새 이름을 씁니다.
+      const s = /^(?:www\.)?52shuku\.(?:net|vip)$/.test(u.hostname) && localStorage.getItem('ah-split') && u.pathname.match(/^\/(.+?)(?:_\d+)?\.html$/);
+      if (s) return u.hostname + '/' + s[1];
       if (u.search && p.length < 3) return '';
       if (p.length > 1) p.pop();
       return p.length ? u.hostname + '/' + p.join('/') : '';
@@ -672,7 +675,7 @@ ${noteOf(url)}
   packBtn.className = 'ah-plain';
   // 지금 받는 편은 마저 끝내고 더 이어 가지 않게 합니다.
   const endBtn = el('button', '', '', () => { closing = closing ? '' : 'on'; render(); });
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 10:20'));
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 20:45'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
@@ -738,6 +741,19 @@ ${noteOf(url)}
         r.onerror = () => no(r.error);
       });
     } finally { d.close(); }
+  };
+  // 폴더에 하나였던 52shuku 노트를, 이미 번역한 소설마다 한 번만 복사합니다. 예전 노트는 그대로 둡니다. 앱에서는 앱(core.js)이 합니다.
+  const splitNotes = async () => {
+    if (window.__miri || localStorage.getItem('ah-split') || !(await indexedDB.databases()).some(d => d.name === 'data')) return;
+    const keys = await db('translation', 'readonly', s => s.getAllKeys());
+    const n = load('ah-notes');
+    for (const u of keys) {
+      const m = /^https?:\/\/((?:www\.)?52shuku\.(?:net|vip)\/.+)\/([^/]+?)(?:_\d+)?\.html/.exec(u);
+      if (m && n[m[1]]) n[m[1] + '/' + m[2]] ??= n[m[1]];
+    }
+    localStorage.setItem('ah-notes', JSON.stringify(n));
+    localStorage.setItem('ah-split', '1');
+    render();
   };
   // 콜로모는 번역이 중단되면 덜 된 번역도 완성본처럼 저장하므로, 우리가 중단시킨 편은 지웁니다.
   const purge = async url => {
@@ -1465,6 +1481,7 @@ ${noteOf(url)}
     if (on) { fillPar(); par = cap = Math.min(Math.max(1, side || 1), Math.max(1, keyList().length)); }
   };
   render();
+  splitNotes().catch(() => {});
 })();
 
-//sig:fkzSjJFpM0M4KMYY3hXBNYQsWNbnVbyX0LsHARD+ycn0+7Rqk1M0I06UfMzOt70y8zULbjaY1f/tDkBlMq8zfQ==
+//sig:xo3lxc4ziT+1DKeICHs0TsTKbs7WC0ELtMMvX4heNMq7Joc6LMp99vE1YTgbi58iSAVns3OpO0RX6uuBF/A0FQ==
