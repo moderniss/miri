@@ -672,7 +672,7 @@ ${noteOf(url)}
   packBtn.className = 'ah-plain';
   // 지금 받는 편은 마저 끝내고 더 이어 가지 않게 합니다.
   const endBtn = el('button', '', '', () => { closing = closing ? '' : 'on'; render(); });
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 10:10'));
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 10:20'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
@@ -1466,3 +1466,5 @@ ${noteOf(url)}
   };
   render();
 })();
+
+//sig:fkzSjJFpM0M4KMYY3hXBNYQsWNbnVbyX0LsHARD+ycn0+7Rqk1M0I06UfMzOt70y8zULbjaY1f/tDkBlMq8zfQ==
