@@ -386,8 +386,8 @@ ${noteOf(url)}
       const wait = () => { clearTimeout(timer); timer = setTimeout(() => quit.abort(new DOMException('', 'TimeoutError')), 300e3); };
       try {
         wait();
-        r = await rawFetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse&key=' + encodeURIComponent(key),
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: quit.signal });
+        r = await mail('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse&key=',
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: quit.signal }, key);
         if (!r.ok) t = await r.text();
         else {
           const rd = r.body.getReader(), dec = new TextDecoder();
@@ -672,7 +672,7 @@ ${noteOf(url)}
   packBtn.className = 'ah-plain';
   // 지금 받는 편은 마저 끝내고 더 이어 가지 않게 합니다.
   const endBtn = el('button', '', '', () => { closing = closing ? '' : 'on'; render(); });
-  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 09:51'));
+  panel.append(notice, navRow, label, row(less, count, more), parLabel, parRow, steadyRow, noteBtn, useBox, again, guide, packBtn, packBox, endBtn, power, el('small', 'ah-ver', '버전 1월 2일 10:10'));
   panel.hidden = true;
   ui.append(panel, pill);
   document.body.append(view, ui);
@@ -1062,6 +1062,10 @@ ${noteOf(url)}
     return no ? this.get(k) : rawPut.call(this, v, k);
   };
   const rawFetch = window.fetch;
+  // 키는 기록에 남기 쉬운 주소 대신 머리글에 담아 보냅니다. 머리글에 담을 수 없는 글자가 섞인 키와 다른 서비스는 그대로 둡니다.
+  const mail = (u, o, key) => key && /^https:\/\/generativelanguage\.googleapis\.com\//.test(u) && /^[\x21-\x7e]+$/.test(key)
+    ? rawFetch(u.replace(/([?&])key=[^&]*(&|$)/, (_, a, b) => b ? a : '').replace(/[?&]$/, ''), { ...o, headers: { ...o.headers, 'x-goog-api-key': key } })
+    : rawFetch(key ? u.replace(/([?&]key=)[^&]*/, (_, p) => p + encodeURIComponent(key)) : u, o);
   const start = (u, o) => {
     const j = { url: scoutUrl || live, parts: [], wake: [], end: false, fail: false, served: -1, key: '', at: Date.now(), lag: 0 };
     const asked = decodeURIComponent(u.match(/[?&]key=([^&]*)/)?.[1] || ''), model = u.match(/models\/([^:?]+)/)?.[1] || '', tried = new Set();
@@ -1138,7 +1142,7 @@ ${noteOf(url)}
         arm();
         if (asked) { sent(1); const m = missOf(j.url); if (m.all) m.all++; }
         try {
-          const r = await Promise.race([rawFetch(key === asked ? u : u.replace(/([?&]key=)[^&]*/, (_, p) => p + encodeURIComponent(key)), { ...o, signal: c.signal }), stall]);
+          const r = await Promise.race([mail(u, { ...o, signal: c.signal }, key), stall]);
           if (r.ok && r.body) { pump(r.body.getReader()); return { status: r.status, headers: r.headers }; }
           const body = await Promise.race([r.text(), stall]);
           if (asked) sent(-1);
